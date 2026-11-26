@@ -9,6 +9,7 @@ import { ordersForActiveColumn } from '../lib/activeOrders';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
+import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import StoreStatusToggle from '../components/StoreStatusToggle';
 import IfoodChatWidget from '../components/IfoodChatWidget';
 
@@ -284,6 +285,11 @@ export default function AdminPage() {
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
             )}
+            <DeliveryGroupSuggestions orders={orders.filter(order =>
+              !order.driver_id && !order.ifood_dispatching_at &&
+              ((['recebido', 'em_preparo', 'pronto'].includes(order.status) && !order.ifood_dispatched_at) ||
+               (order.status === 'em_rota' && order.ifood_dispatched_at))
+            )} />
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
               : <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">

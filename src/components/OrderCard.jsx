@@ -23,6 +23,8 @@ export default function OrderCard({ order, drivers, onChanged }) {
   const [selectedCancellation, setSelectedCancellation] = useState('');
   const [showCoordinates, setShowCoordinates] = useState(false);
   const [coordinateInput, setCoordinateInput] = useState('');
+  const [addressSearch, setAddressSearch] = useState('');
+  const [addressResults, setAddressResults] = useState(null);
   const [error, setError] = useState('');
   const [cancellationPending, setCancellationPending] = useState(false);
   const [showProblemEditor, setShowProblemEditor] = useState(false);
@@ -40,7 +42,7 @@ export default function OrderCard({ order, drivers, onChanged }) {
   async function run(key, fn) {
     setLoadingKey(key);
     setError('');
-    try { await fn(); onChanged?.(); }
+    try { await fn(); if (key !== 'geocode') onChanged?.(); }
     catch (e) { setError(e.message); }
     finally { setLoadingKey(null); }
   }
@@ -100,6 +102,14 @@ export default function OrderCard({ order, drivers, onChanged }) {
     if (updateError) throw updateError;
     if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
     setShowCoordinates(false);
+  });
+
+  const searchAddress = () => run('geocode', async () => {
+    setAddressResults(null);
+    const result = await call('/api/driver/request-withdrawal', {
+      body: { action: 'geocode_address', address: addressSearch }
+    });
+    setAddressResults(result.results);
   });
 
   const saveCustomerProblem = () => run('customer-problem', async () => {
@@ -265,6 +275,34 @@ export default function OrderCard({ order, drivers, onChanged }) {
           </Button>
           {showCoordinates && (
             <div className="space-y-2 rounded-xl border border-gray-200 p-3">
+              <label className="block text-xs text-gray-600" htmlFor={`address-search-${order.id}`}>
+                Pesquisar endereço ou lugar
+              </label>
+              <div className="flex gap-2">
+                <input id={`address-search-${order.id}`} type="text" value={addressSearch}
+                  onChange={event => { setAddressSearch(event.target.value); setAddressResults(null); }}
+                  placeholder="Rua, número, bairro, cidade"
+                  className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                <Button variant="secondary" onClick={searchAddress} disabled={loading('geocode')}>
+                  {loading('geocode') ? 'Buscando...' : 'Buscar'}
+                </Button>
+              </div>
+              {addressResults && (
+                addressResults.length ? <div className="space-y-2">
+                  <p className="text-xs text-amber-700">Confira o local no mapa antes de salvar. A busca pode ser imprecisa.</p>
+                  {addressResults.map((item, index) => (
+                    <div key={`${item.latitude}-${item.longitude}-${index}`} className="rounded-lg bg-gray-50 p-2 text-xs">
+                      <p>{item.label}</p>
+                      <div className="mt-1 flex gap-3">
+                        <button type="button" className="font-semibold text-blue-700"
+                          onClick={() => setCoordinateInput(`${item.latitude}, ${item.longitude}`)}>Selecionar</button>
+                        <a className="text-blue-700 underline" target="_blank" rel="noopener noreferrer"
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${item.latitude},${item.longitude}`)}`}>Ver no mapa</a>
+                      </div>
+                    </div>
+                  ))}
+                </div> : <p className="text-xs text-amber-700">Nenhum resultado encontrado. Tente outro endereço ou informe as coordenadas.</p>
+              )}
               <label className="block text-xs text-gray-600" htmlFor={`coordinates-${order.id}`}>
                 Latitude, longitude em graus decimais
               </label>
