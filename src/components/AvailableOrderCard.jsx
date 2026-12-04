@@ -4,11 +4,10 @@ import { Button, Badge, ErrorMsg } from '../lib/ui';
 import { supabase } from '../supabaseClient';
 import DirectionBadge from './DirectionBadge';
 
-export default function AvailableOrderCard({ order, activeCount, onAccepted }) {
+export default function AvailableOrderCard({ order, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
-  const atCapacity = activeCount >= 3;
 
   async function acceptOrder() {
     setAccepting(true);
@@ -41,21 +40,21 @@ export default function AvailableOrderCard({ order, activeCount, onAccepted }) {
 
       <DirectionBadge order={order} />
 
-      <ul className="space-y-0.5 text-xs text-gray-600">
-        {order.order_items?.map((item) => (
-          <li key={item.id}>{item.quantity}x {item.name}</li>
-        ))}
-      </ul>
+      {order.order_items?.length > 0 && (
+        <details className="text-xs text-gray-600">
+          <summary className="cursor-pointer font-semibold text-slate-700">Ver mais detalhes</summary>
+          <ul className="mt-2 space-y-0.5">
+            {order.order_items.map((item) => <li key={item.id}>{item.quantity}x {item.name}</li>)}
+          </ul>
+        </details>
+      )}
 
       <ErrorMsg message={error} />
-      {atCapacity && (
-        <p className="text-xs text-amber-700">Você já está com 3 pedidos ativos. Finalize uma entrega para aceitar outra.</p>
-      )}
       <Button
         variant="primary"
         size="lg"
         onClick={acceptOrder}
-        disabled={accepting || atCapacity}
+        disabled={accepting}
         className="w-full"
       >
         {accepting ? 'Aceitando...' : 'Aceitar entrega'}

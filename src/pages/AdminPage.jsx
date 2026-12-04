@@ -10,7 +10,7 @@ import { calculateDriverBalance } from '../lib/driverBalance';
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
-import StoreStatusToggle from '../components/StoreStatusToggle';
+import DeliverySupportToggle from '../components/DeliverySupportToggle';
 import IfoodChatWidget from '../components/IfoodChatWidget';
 import NavigationIcon from '../components/NavigationIcon';
 
@@ -32,7 +32,7 @@ export default function AdminPage() {
   const { call } = useApi();
   const [tab, setTab] = useState('ativos');
   const [mobileStatus, setMobileStatus] = useState('recebido');
-  const [storeStatus, setStoreStatus] = useState(null);
+  const [supportStatus, setSupportStatus] = useState(null);
   const [showMore, setShowMore] = useState(false);
   const [orders, setOrders] = useState([]);
   const [todaySummary, setTodaySummary] = useState(null);
@@ -326,10 +326,10 @@ export default function AdminPage() {
             <div>
               <p className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Pedidos</p>
               <p className="mt-1 hidden text-xs text-gray-500 lg:block">{new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-              <p className="mt-1 text-xs text-gray-500 lg:hidden">{storeStatus === null ? 'Status indisponível' : storeStatus ? 'Loja aberta' : 'Loja fechada'} · {todaySummary ? todaySummary.count : '—'} hoje</p>
+              <p className="mt-1 text-xs text-gray-500 lg:hidden">{supportStatus === null ? 'Apoio indisponível' : supportStatus ? 'Apoio aberto' : 'Apoio fechado'} · {todaySummary ? todaySummary.count : '—'} hoje</p>
             </div>
             <div className="flex items-center gap-3">
-              <StoreStatusToggle onStatusChange={setStoreStatus} />
+              <DeliverySupportToggle drivers={drivers} driversLoaded={driversLoaded} onStatusChange={setSupportStatus} />
             </div>
           </div>
         </div>

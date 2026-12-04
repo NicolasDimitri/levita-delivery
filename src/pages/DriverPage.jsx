@@ -12,6 +12,7 @@ import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
+import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
 import {
   buildGoogleMapsRouteBatches,
   buildWazeDestinationUrl,
@@ -302,12 +303,15 @@ export default function DriverPage() {
 
   async function dispatchReadyOrders() {
     const orderIds = readyOrdersToDispatch.map((order) => order.id);
-    if (orderIds.length === 0 || orderIds.length > 3) return;
+    if (orderIds.length === 0) return;
 
     setDispatching(true);
     setDispatchMessage('');
     try {
-      const { results = [] } = await call('/api/ifood/dispatch', { body: { orderIds } });
+      const { results, failedBatch } = await dispatchOrdersInBatches(
+        orderIds,
+        (batch) => call('/api/ifood/dispatch', { body: { orderIds: batch } })
+      );
       const dispatchedCount = results.filter((result) => result.status === 'dispatched').length;
       const pendingResults = results.filter((result) => result.status === 'pending' || result.status === 'uncertain');
       const failedResults = results.filter((result) => result.status === 'failed');
@@ -317,6 +321,10 @@ export default function DriverPage() {
       }
       if (failedResults.length) {
         parts.push(`${failedResults.length} falha(s): ${failedResults.map((item) => item.error).join(' ')}`);
+      }
+      if (failedBatch) {
+        parts.push(`Não foi possível confirmar o resultado de um lote: ${failedBatch.error.message}. Confira o estado dos pedidos antes de tentar novamente.`);
+        if (failedBatch.remaining) parts.push(`${failedBatch.remaining} pedido(s) ainda não enviados.`);
       }
       setDispatchMessage(parts.join(' '));
       await loadOrders();
@@ -356,11 +364,6 @@ export default function DriverPage() {
             {availableOrdersError && (
               <p className="rounded-xl bg-red-50 p-3 text-sm text-red-600">{availableOrdersError}</p>
             )}
-            {orders.length >= 3 && (
-              <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-                Você já atingiu o limite de 3 pedidos ativos.
-              </p>
-            )}
             {availableOrders.length === 0
               ? <div className="mt-8 rounded-2xl border border-dashed border-gray-300 p-10 text-center">
                   <p className="text-sm text-gray-400">Nenhum pedido disponível no momento.</p>
@@ -369,7 +372,6 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
-                    activeCount={orders.length}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
