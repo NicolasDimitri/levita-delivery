@@ -146,7 +146,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
       </ul>
 
       <div className="mb-3 grid grid-cols-2 gap-2">
-        <CallCustomer order={order} />
+        <CallCustomer order={order} showLocalizer={false} />
         {order.status === 'em_rota' && (
           <button onClick={handleCopyAddress} disabled={!copyAddress}
             className="rounded-lg border border-gray-300 px-2 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">

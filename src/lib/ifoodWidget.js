@@ -35,7 +35,11 @@ export async function initializeIfoodWidget(widgetId, merchantIds) {
   if (!initializationPromise) {
     const widget = await loadScript();
     if (!initializationPromise) {
-      initializationPromise = widget.init({ widgetId, merchantIds, autoShow: false });
+      const pending = Promise.resolve(widget.init({ widgetId, merchantIds, autoShow: false }));
+      initializationPromise = pending;
+      pending.catch(() => {
+        if (initializationPromise === pending) initializationPromise = undefined;
+      });
     }
   }
   const widget = window.iFoodWidget;

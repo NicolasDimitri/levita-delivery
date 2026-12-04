@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { getCustomerPhone } from '../lib/customerPhone';
 
-export default function CallCustomer({ order }) {
+export default function CallCustomer({ order, showLocalizer = true }) {
   const [checkedAt, setCheckedAt] = useState(() => Date.now());
   const contact = getCustomerPhone(order, checkedAt);
 
@@ -11,7 +11,7 @@ export default function CallCustomer({ order }) {
 
   return (
     <div className="space-y-1">
-      {contact.localizer && (
+      {showLocalizer && contact.localizer && (
         <p className="text-xs text-gray-600">
           Quando o iFood solicitar, confirme o envio do localizador no celular. Se necessário, digite: <strong>{contact.localizer}</strong>
         </p>

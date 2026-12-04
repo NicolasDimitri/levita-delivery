@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { clampFloatingPosition, isFloatingDrag } from '../lib/floatingPosition';
+import { useFloatingDrag } from '../lib/useFloatingDrag';
 
 const apps = [
   { id: 'google-maps', label: 'Google Maps' },
@@ -28,57 +28,22 @@ function NavigationIcon({ app }) {
 }
 
 export default function NavigationAppPicker({ value, onChange }) {
-  const [position, setPosition] = useState(() => clampFloatingPosition(
-    { x: window.innerWidth - 72, y: window.innerHeight - 255 },
-    { width: window.innerWidth, height: window.innerHeight }
-  ));
   const [open, setOpen] = useState(false);
-  const drag = useRef(null);
-  const suppressClick = useRef(false);
   const container = useRef(null);
+  const { position, pointerHandlers, consumeClick } = useFloatingDrag({ onDrag: () => setOpen(false) });
 
   useEffect(() => {
-    const resize = () => setPosition(current => clampFloatingPosition(current, {
-      width: window.innerWidth, height: window.innerHeight
-    }));
     const dismiss = event => {
       if (container.current && !container.current.contains(event.target)) setOpen(false);
     };
     const escape = event => { if (event.key === 'Escape') setOpen(false); };
-    window.addEventListener('resize', resize);
     document.addEventListener('pointerdown', dismiss);
     document.addEventListener('keydown', escape);
     return () => {
-      window.removeEventListener('resize', resize);
       document.removeEventListener('pointerdown', dismiss);
       document.removeEventListener('keydown', escape);
     };
   }, []);
-
-  function pointerDown(event) {
-    if (event.button !== 0) return;
-    drag.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: position, moved: false };
-    suppressClick.current = false;
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function pointerMove(event) {
-    const current = drag.current;
-    if (!current || current.pointerId !== event.pointerId) return;
-    if (isFloatingDrag(current.start, { x: event.clientX, y: event.clientY })) current.moved = true;
-    if (!current.moved) return;
-    setOpen(false);
-    setPosition(clampFloatingPosition({
-      x: current.origin.x + event.clientX - current.start.x,
-      y: current.origin.y + event.clientY - current.start.y
-    }, { width: window.innerWidth, height: window.innerHeight }));
-  }
-
-  function pointerEnd(event) {
-    if (!drag.current || drag.current.pointerId !== event.pointerId) return;
-    suppressClick.current = drag.current.moved;
-    drag.current = null;
-  }
 
   return (
     <div ref={container} className="fixed z-40" style={{ left: position.x, top: position.y }}>
@@ -99,9 +64,8 @@ export default function NavigationAppPicker({ value, onChange }) {
         </div>
       )}
       <button type="button" aria-label={`Aplicativo de navegação: ${apps.find(app => app.id === value)?.label}. Escolher aplicativo`}
-        aria-expanded={open} onPointerDown={pointerDown} onPointerMove={pointerMove}
-        onPointerUp={pointerEnd} onPointerCancel={() => { drag.current = null; suppressClick.current = false; }}
-        onClick={() => { if (!suppressClick.current) setOpen(current => !current); suppressClick.current = false; }}
+        aria-expanded={open} {...pointerHandlers}
+        onClick={() => { if (!consumeClick()) setOpen(current => !current); }}
         className="flex h-14 w-14 touch-none items-center justify-center rounded-full border border-slate-200 bg-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
         <NavigationIcon app={value} />
       </button>

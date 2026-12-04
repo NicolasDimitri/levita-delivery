@@ -55,3 +55,22 @@ test('reports script loading errors and permits retry', async () => {
     delete global.document;
   }
 });
+
+test('permits retry after widget initialization fails', async () => {
+  let attempts = 0;
+  const widget = {
+    init: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('inicialização falhou');
+    }
+  };
+  global.window = { setTimeout, clearTimeout, iFoodWidget: widget };
+  try {
+    const { initializeIfoodWidget } = await import('./ifoodWidget.js?init-retry');
+    await assert.rejects(initializeIfoodWidget('widget-id', ['store-1']), /inicialização falhou/);
+    assert.equal(await initializeIfoodWidget('widget-id', ['store-1']), widget);
+    assert.equal(attempts, 2);
+  } finally {
+    delete global.window;
+  }
+});

@@ -281,10 +281,6 @@ export default function DriverPage() {
           </div>
         </div>
 
-        <div className="mx-auto mt-2 max-w-md">
-          <IfoodChatWidget />
-        </div>
-
       </div>
 
       <div className={`mx-auto max-w-md px-4 pt-5 ${showFixedActions ? 'pb-48' : 'pb-8'}`}>
@@ -495,6 +491,7 @@ export default function DriverPage() {
         </div>
       )}
       <NavigationAppPicker value={navigationApp} onChange={selectNavigationApp} />
+      <IfoodChatWidget variant="floating" autoShow />
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">
         {tabs.map(t => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
