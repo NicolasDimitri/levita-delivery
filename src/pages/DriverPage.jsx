@@ -6,6 +6,7 @@ import DeliveryCard from '../components/DeliveryCard';
 import AvailableOrderCard from '../components/AvailableOrderCard';
 import IfoodChatWidget from '../components/IfoodChatWidget';
 import NavigationAppPicker from '../components/NavigationAppPicker';
+import NavigationIcon from '../components/NavigationIcon';
 import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
@@ -198,7 +199,7 @@ export default function DriverPage() {
 
   const tabs = [
     { id: 'disponiveis', label: `Disponíveis${availableOrders.length > 0 ? ` (${availableOrders.length})` : ''}` },
-    { id: 'ativas',     label: `Minhas entregas${orders.length > 0 ? ` (${orders.length})` : ''}` },
+    { id: 'ativas',     label: `Entregas${orders.length > 0 ? ` (${orders.length})` : ''}` },
     { id: 'finalizadas', label: 'Finalizadas' },
     { id: 'saque',      label: 'Carteira' },
   ];
@@ -262,7 +263,7 @@ export default function DriverPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f5f6f8] pb-24">
+    <div className="min-h-screen bg-[#f6f5f2] pb-24">
       {/* cabeçalho */}
       <div className="border-b border-gray-200 bg-white px-4 py-5 shadow-sm">
         <div className="mx-auto flex max-w-md items-center justify-between">
@@ -450,7 +451,7 @@ export default function DriverPage() {
         )}
       </div>
       {showFixedActions && (
-        <div className="fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-30 border-t border-gray-200 bg-white/95 px-4 pt-3 pb-4 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] backdrop-blur">
+        <div className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 border-t border-gray-200 bg-white/95 px-4 pt-3 pb-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] backdrop-blur">
           <div className="mx-auto max-w-md space-y-2">
             {readyOrdersToDispatch.length > 0 && (
               <button
@@ -474,7 +475,10 @@ export default function DriverPage() {
                     >
                       Iniciar rota
                       {route.batches.length > 1 ? ` (${index + 1}/${route.batches.length})` : ''}
-                      {' '}· {batch.stops.length} paradas · Google Maps
+                      {batch.stops.some(stop => stop !== STORE_RETURN_ADDRESS)
+                        ? ` · ${batch.stops.filter(stop => stop !== STORE_RETURN_ADDRESS).length} parada(s)`
+                        : ' · Retorno à loja'}
+                      {' '}· Google Maps
                     </a>
                   ))
                 : (
@@ -491,10 +495,11 @@ export default function DriverPage() {
         </div>
       )}
       <NavigationAppPicker value={navigationApp} onChange={selectNavigationApp} />
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex min-h-[3.75rem] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-lg" aria-label="Navegação das entregas">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">
         {tabs.map(t => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-            className={`flex-1 px-1 py-3 text-xs font-semibold ${tab === t.id ? 'text-brand-600' : 'text-slate-500'}`}>
+            className={`flex flex-1 flex-col items-center gap-1 px-1 py-2 text-xs font-semibold ${tab === t.id ? 'text-brand-600' : 'text-slate-500'}`}>
+            <NavigationIcon name={{ disponiveis: 'available', ativas: 'deliveries', finalizadas: 'finished', saque: 'wallet' }[t.id]} />
             {t.label}
           </button>
         ))}

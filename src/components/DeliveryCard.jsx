@@ -101,7 +101,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${
             order.status === 'em_rota'
-              ? 'bg-blue-100 text-blue-700'
+              ? 'bg-teal-100 text-teal-700'
               : order.status === 'pronto'
                 ? 'bg-purple-100 text-purple-700'
                 : 'bg-amber-100 text-amber-700'
@@ -137,10 +137,10 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
         )}
       </div>
 
-      <ul className="mb-3 space-y-1 text-sm text-gray-700">
-        {order.order_items?.map((item) => (
+      <ul className="mb-3 flex flex-wrap gap-x-1 text-sm text-gray-600">
+        {order.order_items?.map((item, index) => (
           <li key={item.id}>
-            {item.quantity}x {item.name}
+            {index > 0 && '· '}{item.quantity}x {item.name}
           </li>
         ))}
       </ul>

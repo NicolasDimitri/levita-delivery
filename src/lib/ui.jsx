@@ -54,7 +54,19 @@ export function EmptyState({ message = 'Nenhum item encontrado.' }) {
   );
 }
 
-export function TabBar({ tabs, active, onChange }) {
+export function TabBar({ tabs, active, onChange, variant = 'underline' }) {
+  if (variant === 'pills') {
+    return (
+      <div className="flex gap-2 overflow-x-auto">
+        {tabs.map(t => (
+          <button key={t.id} type="button" aria-pressed={active === t.id} onClick={() => onChange(t.id)}
+            className={`shrink-0 rounded-xl border px-4 py-3 text-sm font-semibold ${active === t.id ? 'border-[#18191d] bg-[#18191d] text-white' : 'border-[#dedbd6] bg-white text-[#1a1b20] hover:bg-gray-50'}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="flex overflow-x-auto border-b border-gray-200">
       {tabs.map(t => (

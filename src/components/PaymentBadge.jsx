@@ -14,10 +14,10 @@ export default function PaymentBadge({ category, value }) {
   return (
     <div className={`${style.bg} rounded-lg px-3 py-3`}>
       <p className="text-xs font-medium tracking-wide">{category === 'online' ? 'PAGAMENTO' : 'COBRAR NA ENTREGA'}</p>
-      <p className="text-lg font-bold leading-tight">{style.label}</p>
-      {category !== 'online' && typeof value === 'number' && (
-        <p className="mt-0.5 text-sm font-medium">R$ {value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-      )}
+      <p className="text-base font-bold leading-tight">
+        {category !== 'online' && typeof value === 'number' && <>R$ {value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · </>}
+        {style.label}
+      </p>
     </div>
   );
 }

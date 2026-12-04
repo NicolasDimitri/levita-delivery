@@ -50,7 +50,7 @@ async function waitForStoreStatus(expectedOpen) {
   );
 }
 
-export default function StoreStatusToggle() {
+export default function StoreStatusToggle({ onStatusChange }) {
   const [open, setOpen] = useState(null); // null = ainda não sabemos
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -74,6 +74,10 @@ export default function StoreStatusToggle() {
     loadStatus();
   }, []);
 
+  useEffect(() => {
+    onStatusChange?.(open);
+  }, [open, onStatusChange]);
+
   async function handleToggle() {
     setLoading(true);
     setError('');
@@ -91,7 +95,7 @@ export default function StoreStatusToggle() {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1">
+      <div className="flex items-center gap-2 rounded-xl bg-white sm:border sm:border-slate-200 sm:p-1">
       <span className={`hidden px-2 text-sm font-semibold sm:inline ${open === null ? 'text-slate-500' : open ? 'text-green-700' : 'text-red-700'}`}>
         {open === null ? 'Status indisponível' : open ? 'Loja aberta' : 'Loja fechada'}
       </span>

@@ -29,7 +29,7 @@ function NavigationIcon({ app }) {
 
 export default function NavigationAppPicker({ value, onChange }) {
   const [position, setPosition] = useState(() => clampFloatingPosition(
-    { x: window.innerWidth - 72, y: window.innerHeight - 190 },
+    { x: window.innerWidth - 72, y: window.innerHeight - 255 },
     { width: window.innerWidth, height: window.innerHeight }
   ));
   const [open, setOpen] = useState(false);

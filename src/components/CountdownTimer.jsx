@@ -40,7 +40,7 @@ export default function CountdownTimer({ target, label, size = 'sm' }) {
         : 'bg-blue-50 border-blue-200 text-blue-700';
 
     return (
-      <div className={`rounded-lg border px-4 py-3 text-center ${colorClasses}`}>
+      <div className={`rounded-lg border px-3 py-3 ${colorClasses}`}>
         <p className="text-xs font-medium uppercase tracking-wide opacity-80">{label}</p>
         <p className="text-3xl font-bold tabular-nums leading-tight">
           {isLate ? 'Atrasado' : formatRemaining(remainingMs)}
@@ -50,7 +50,7 @@ export default function CountdownTimer({ target, label, size = 'sm' }) {
   }
 
   return (
-    <p className={`text-sm font-semibold ${isLate ? 'text-red-600' : isUrgent ? 'text-amber-600' : 'text-gray-500'}`}>
+    <p className={`text-sm font-semibold ${isLate ? 'text-red-600' : isUrgent || label === 'Aceitar em' ? 'text-amber-700' : 'text-gray-500'}`}>
       {label}: {isLate ? 'Atrasado' : formatRemaining(remainingMs)}
     </p>
   );
