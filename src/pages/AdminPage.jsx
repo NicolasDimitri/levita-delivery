@@ -329,7 +329,7 @@ export default function AdminPage() {
               <p className="mt-1 text-xs text-gray-500 lg:hidden">{supportStatus === null ? 'Apoio indisponível' : supportStatus ? 'Apoio aberto' : 'Apoio fechado'} · {todaySummary ? todaySummary.count : '—'} hoje</p>
             </div>
             <div className="flex items-center gap-3">
-              <DeliverySupportToggle drivers={drivers} driversLoaded={driversLoaded} onStatusChange={setSupportStatus} />
+              <DeliverySupportToggle drivers={drivers} driversLoaded={driversLoaded} driversError={driversError} onStatusChange={setSupportStatus} />
             </div>
           </div>
         </div>

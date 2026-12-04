@@ -9,6 +9,7 @@ import { getOrderDestinationCoordinates, parseCoordinatePair } from '../../lib/d
 import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
+import DriverOption from './DriverOption';
 
 const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
@@ -497,19 +498,13 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
                       Não há outros entregadores cadastrados para selecionar.
                     </p>
                   ) : drivers.filter(driver => driver.id !== order.driver_id).map(driver => (
-                    <button
+                    <DriverOption
                       key={driver.id}
-                      type="button"
-                      onClick={() => assignDriver(driver.id)}
+                      driver={driver}
+                      onSelect={assignDriver}
                       disabled={loading('assign') || Boolean(order.ifood_dispatching_at && order.status === 'pronto')}
-                      className="flex w-full items-center justify-between rounded-xl border border-gray-200 px-4 py-3 text-left hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <span>
-                        <span className="block text-sm font-medium text-gray-800">{driver.name}</span>
-                        {driver.phone && <span className="mt-0.5 block text-xs text-gray-500">{driver.phone}</span>}
-                      </span>
-                      {loading('assign') && <span className="text-xs text-gray-500">Trocando...</span>}
-                    </button>
+                      busyLabel={loading('assign') ? 'Trocando...' : undefined}
+                    />
                   ))}
                 </div>
               </section>
