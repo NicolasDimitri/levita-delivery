@@ -12,6 +12,7 @@ import OrderCard from '../components/OrderCard';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import StoreStatusToggle from '../components/StoreStatusToggle';
 import IfoodChatWidget from '../components/IfoodChatWidget';
+import NavigationIcon from '../components/NavigationIcon';
 
 const ACTIVE_COLUMNS = [
   { status: 'recebido',   title: 'Novos pedidos' },
@@ -30,9 +31,16 @@ export default function AdminPage() {
   const { signOut, profile } = useAuth();
   const { call } = useApi();
   const [tab, setTab] = useState('ativos');
+  const [mobileStatus, setMobileStatus] = useState('recebido');
+  const [storeStatus, setStoreStatus] = useState(null);
+  const [showMore, setShowMore] = useState(false);
   const [orders, setOrders] = useState([]);
+  const [todaySummary, setTodaySummary] = useState(null);
+  const [summaryError, setSummaryError] = useState('');
   const [finalOrders, setFinalOrders] = useState([]);
   const [drivers, setDrivers] = useState([]);
+  const [driversLoaded, setDriversLoaded] = useState(false);
+  const [driversError, setDriversError] = useState('');
   const [driverBalances, setDriverBalances] = useState({});
   const [driverAdjustments, setDriverAdjustments] = useState([]);
   const [pendingEarnings, setPendingEarnings] = useState([]);
@@ -52,6 +60,7 @@ export default function AdminPage() {
   const [ordersError, setOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const balanceRequest = useRef(0);
+  const summaryRequest = useRef(0);
 
   const loadOrders = useCallback(async () => {
     const { data, error } = await supabase
@@ -76,9 +85,51 @@ export default function AdminPage() {
     setFinalOrders(data || []);
   }, []);
 
+  const loadTodaySummary = useCallback(async () => {
+    const requestId = ++summaryRequest.current;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    let count = 0;
+    let total = 0;
+    let offset = 0;
+    const pageSize = 1000;
+    while (true) {
+      const { data, error } = await supabase.from('orders')
+        .select('id, total_value')
+        .gte('created_at', start.toISOString())
+        .lt('created_at', end.toISOString())
+        .neq('status', 'cancelado')
+        .order('id')
+        .range(offset, offset + pageSize - 1);
+      if (requestId !== summaryRequest.current) return;
+      if (error) {
+        console.error('Não foi possível carregar o resumo de pedidos de hoje', error);
+        setSummaryError('Não foi possível atualizar o resumo de hoje.');
+        setTodaySummary(null);
+        return;
+      }
+      count += data.length;
+      total += data.reduce((sum, order) => sum + Number(order.total_value), 0);
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
+    setSummaryError('');
+    setTodaySummary({ count, total });
+  }, []);
+
   const loadDrivers = useCallback(async () => {
-    const { data } = await supabase.from('profiles').select('*').eq('role', 'driver');
+    const { data, error } = await supabase.from('profiles').select('*').eq('role', 'driver');
+    if (error) {
+      console.error('Não foi possível carregar os entregadores', error);
+      setDriversError('Não foi possível carregar os entregadores.');
+      setDriversLoaded(false);
+      return;
+    }
+    setDriversError('');
     setDrivers(data || []);
+    setDriversLoaded(true);
   }, []);
 
   const loadDriverBalances = useCallback(async () => {
@@ -111,9 +162,13 @@ export default function AdminPage() {
     setPendingEarnings((hist || []).filter(row => row.valor_entrega === null));
   }, [drivers]);
 
-  useEffect(() => { loadOrders(); loadDrivers(); }, [loadOrders, loadDrivers]);
+  useEffect(() => { loadOrders(); loadDrivers(); loadTodaySummary(); }, [loadOrders, loadDrivers, loadTodaySummary]);
+  useEffect(() => {
+    const intervalId = window.setInterval(loadTodaySummary, 60000);
+    return () => window.clearInterval(intervalId);
+  }, [loadTodaySummary]);
   useEffect(() => { if (tab === 'finalizados') loadFinalOrders(); }, [tab, loadFinalOrders]);
-  useEffect(() => { if (tab === 'entregadores') loadDriverBalances(); }, [tab, loadDriverBalances]);
+  useEffect(() => { loadDriverBalances(); }, [loadDriverBalances]);
 
   const hasPendingDispatch = orders.some(order =>
     order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
@@ -129,16 +184,17 @@ export default function AdminPage() {
     const ch = supabase.channel('admin-orders')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
         loadOrders();
+        loadTodaySummary();
         if (tab === 'finalizados') loadFinalOrders();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, () => {
-        if (tab === 'entregadores') loadDriverBalances();
+        loadDriverBalances();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, () => {
-        if (tab === 'entregadores') loadDriverBalances();
+        loadDriverBalances();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'withdrawals' }, () => {
-        if (tab === 'entregadores') loadDriverBalances();
+        loadDriverBalances();
       })
       .subscribe((status, error) => {
         const connected = status === 'SUBSCRIBED';
@@ -154,7 +210,7 @@ export default function AdminPage() {
       setRealtimeConnected(false);
       supabase.removeChannel(ch);
     };
-  }, [loadOrders, loadFinalOrders, loadDriverBalances, tab]);
+  }, [loadOrders, loadFinalOrders, loadDriverBalances, loadTodaySummary, tab]);
 
   async function registerWithdrawal(driver) {
     const balance = driverBalances[driver.id] || 0;
@@ -251,32 +307,66 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-10">
-      {/* cabeçalho */}
-      <div className="sticky top-0 z-10 border-b border-gray-200 bg-white shadow-sm">
-        <div className="mx-auto max-w-7xl px-4 pt-3 pb-0">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#f6f5f2] pb-24 lg:pb-10 lg:pl-56">
+      <aside className="fixed inset-y-0 left-0 hidden w-56 flex-col bg-[#17181c] p-4 text-white lg:flex">
+        <p className="mb-7 px-2 text-xl font-bold tracking-tight">Levita</p>
+        <nav className="space-y-2" aria-label="Navegação principal">
+          <button type="button" onClick={() => setTab('ativos')} className={`w-full rounded-xl px-4 py-3 text-left text-sm font-semibold ${tab !== 'entregadores' ? 'bg-[#2a2d35]' : 'text-slate-300 hover:bg-white/10'}`}>Pedidos</button>
+          <Link to="/estoque" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Estoque</Link>
+          <div className="h-10" aria-hidden="true" />
+          <Link to="/financeiro" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Financeiro</Link>
+          <button type="button" onClick={() => setTab('entregadores')} className={`w-full rounded-xl px-4 py-3 text-left text-sm ${tab === 'entregadores' ? 'bg-[#2a2d35] text-white' : 'text-slate-300 hover:bg-white/10'}`}>Entregadores</button>
+          <Link to="/homologacao-ifood" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Gestão da loja</Link>
+        </nav>
+        <button type="button" onClick={signOut} className="mt-auto rounded-xl px-4 py-3 text-left text-sm text-slate-300 hover:bg-white/10">Sair</button>
+      </aside>
+      <div className="border-b border-[#e4e1dc] bg-white lg:border-0 lg:bg-transparent">
+        <div className="mx-auto max-w-[1600px] px-4 pt-5 sm:px-6 lg:px-8">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="font-bold text-gray-800">Pedidos</p>
-              <p className="text-xs text-gray-400">Olá, {profile?.name}</p>
+              <p className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Pedidos</p>
+              <p className="mt-1 hidden text-xs text-gray-500 lg:block">{new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+              <p className="mt-1 text-xs text-gray-500 lg:hidden">{storeStatus === null ? 'Status indisponível' : storeStatus ? 'Loja aberta' : 'Loja fechada'} · {todaySummary ? todaySummary.count : '—'} hoje</p>
             </div>
             <div className="flex items-center gap-3">
-              <StoreStatusToggle />
-              <Link to="/estoque" className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">Estoque</Link>
-              <IfoodChatWidget />
-              <Link to="/financeiro" className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">Financeiro</Link>
-              <Link to="/homologacao-ifood" className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-medium text-orange-800 hover:bg-orange-100">Gestão da loja</Link>
-              <Button variant="ghost" onClick={signOut}>Sair</Button>
+              <StoreStatusToggle onStatusChange={setStoreStatus} />
             </div>
           </div>
-          <TabBar tabs={TABS} active={tab} onChange={setTab} />
         </div>
       </div>
 
-      <div className="mx-auto max-w-7xl px-4 pt-5">
+      <div className="mx-auto max-w-[1600px] px-4 pt-3 sm:px-6 lg:px-8 lg:pt-1">
+        <div className="mb-5 hidden grid-cols-4 gap-4 lg:grid">
+          {[
+            { label: 'Pedidos hoje', value: todaySummary ? todaySummary.count : '—' },
+            { label: 'Ticket médio', value: todaySummary ? `R$ ${fmtBRL(todaySummary.count ? todaySummary.total / todaySummary.count : 0)}` : '—' },
+            { label: 'Valor em vendas', value: todaySummary ? `R$ ${fmtBRL(todaySummary.total)}` : '—' },
+            { label: 'Repasses a pagar', value: !driversLoaded || balanceError || drivers.some(driver => driverBalances[driver.id] === undefined) ? '—' : `R$ ${fmtBRL(drivers.reduce((sum, driver) => sum + Math.max(0, driverBalances[driver.id]), 0))}` }
+          ].map(metric => (
+            <div key={metric.label} className="rounded-2xl border border-[#e4e1dc] bg-white p-4 shadow-sm">
+              <p className="text-sm font-medium text-slate-500">{metric.label}</p>
+              <p className={`mt-1 text-2xl font-bold ${metric.label === 'Repasses a pagar' ? 'text-brand-600' : 'text-slate-900'}`}>{metric.value}</p>
+            </div>
+          ))}
+        </div>
+        {summaryError && <p role="alert" className="mb-3 text-sm text-red-600">{summaryError}</p>}
+        {driversError && <p role="alert" className="mb-3 text-sm text-red-600">{driversError}</p>}
+        {balanceError && tab !== 'entregadores' && <p role="alert" className="mb-3 text-sm text-red-600">{balanceError}</p>}
+        {pendingEarnings.length > 0 && tab !== 'entregadores' && <p className="mb-3 text-sm text-amber-700">Repasses pendentes de cálculo não estão incluídos no saldo.</p>}
+        <div className="mb-5 hidden lg:block"><TabBar tabs={TABS} active={tab} onChange={setTab} variant="pills" /></div>
+        {tab !== 'ativos' && <div className="mb-4 lg:hidden"><TabBar tabs={TABS} active={tab} onChange={setTab} variant="pills" /></div>}
         {/* ativos */}
         {tab === 'ativos' && (
           <>
+            <div className="mb-4 flex gap-2 overflow-x-auto pb-2 lg:hidden" aria-label="Filtrar pedidos por status">
+              {ACTIVE_COLUMNS.map(col => (
+                <button key={col.status} type="button" aria-pressed={mobileStatus === col.status}
+                  onClick={() => setMobileStatus(col.status)}
+                  className={`shrink-0 rounded-xl border px-4 py-3 text-sm font-semibold ${mobileStatus === col.status ? 'border-[#18191d] bg-[#18191d] text-white' : 'border-[#dedbd6] bg-white text-[#1a1b20]'}`}>
+                  {col.status === 'recebido' ? 'Novos' : col.status === 'em_preparo' ? 'Preparo' : col.title} {ordersForActiveColumn(orders, col.status).length}
+                </button>
+              ))}
+            </div>
             {!realtimeConnected && (
               <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
                 Atualização em tempo real indisponível; os pedidos serão sincronizados automaticamente a cada 10 segundos.
@@ -292,13 +382,13 @@ export default function AdminPage() {
             )} />
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
-              : <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              : <div className="grid items-start gap-4 lg:grid-cols-4">
                 {ACTIVE_COLUMNS.map(col => {
                   const colOrders = ordersForActiveColumn(orders, col.status);
                   return (
-                    <div key={col.status} className="rounded-2xl bg-gray-100 p-3">
-                      <p className="mb-3 px-1 text-xs font-bold uppercase tracking-wide text-gray-500">
-                        {col.title} <span className="text-gray-400">({colOrders.length})</span>
+                    <div key={col.status} className={`${mobileStatus !== col.status ? 'hidden lg:block' : ''} rounded-2xl lg:bg-[#eeece8] lg:p-3`}>
+                      <p className="mb-3 hidden px-1 text-xs font-bold uppercase tracking-wide text-[#55575d] lg:block">
+                        {col.title} · {colOrders.length}
                       </p>
                       {colOrders.length === 0
                         ? <EmptyState message="Nenhum pedido aqui" />
@@ -409,6 +499,24 @@ export default function AdminPage() {
             })}
           </div>
         )}
+      </div>
+      {showMore && (
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-3 z-30 w-48 rounded-2xl border border-[#dedbd6] bg-white p-2 shadow-lg lg:hidden">
+          <button type="button" onClick={() => { setTab('finalizados'); setShowMore(false); }} className="block w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-gray-50">Finalizados</button>
+          <button type="button" onClick={() => { setTab('entregadores'); setShowMore(false); }} className="block w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-gray-50">Entregadores</button>
+          <Link to="/homologacao-ifood" className="block rounded-lg px-3 py-3 text-sm hover:bg-gray-50">Gestão da loja</Link>
+          <button type="button" onClick={signOut} className="block w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-gray-50">Sair</button>
+        </div>
+      )}
+      <nav className="fixed inset-x-0 bottom-0 z-20 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] items-start border-t border-[#e4e1dc] bg-white pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label="Navegação principal">
+        <button type="button" onClick={() => { setTab('ativos'); setShowMore(false); }} className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-brand-600"><NavigationIcon name="orders" />Pedidos</button>
+        <Link to="/estoque" className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-[#68696e]"><NavigationIcon name="inventory" />Estoque</Link>
+        <span className="w-1/5" aria-hidden="true" />
+        <Link to="/financeiro" className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-[#68696e]"><NavigationIcon name="finance" />Financeiro</Link>
+        <button type="button" aria-expanded={showMore} onClick={() => setShowMore(value => !value)} className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-[#68696e]"><NavigationIcon name="more" />Mais</button>
+      </nav>
+      <div className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-[40%] z-30 w-1/5 lg:bottom-auto lg:left-4 lg:top-[11rem] lg:w-48">
+        <IfoodChatWidget variant="navigation" />
       </div>
       <Sheet open={Boolean(adjustmentDriver)} onClose={() => { if (!adjustmentSaving) setAdjustmentDriver(null); }}
         title={`Ajustar saldo${adjustmentDriver ? ` — ${adjustmentDriver.name}` : ''}`}>

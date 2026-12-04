@@ -6,6 +6,8 @@ import DeliveryCard from '../components/DeliveryCard';
 import AvailableOrderCard from '../components/AvailableOrderCard';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import IfoodChatWidget from '../components/IfoodChatWidget';
+import NavigationAppPicker from '../components/NavigationAppPicker';
+import NavigationIcon from '../components/NavigationIcon';
 import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
@@ -214,7 +216,7 @@ export default function DriverPage() {
 
   const tabs = [
     { id: 'disponiveis', label: `Disponíveis${availableOrders.length > 0 ? ` (${availableOrders.length})` : ''}` },
-    { id: 'ativas',     label: `Minhas entregas${orders.length > 0 ? ` (${orders.length})` : ''}` },
+    { id: 'ativas',     label: `Entregas${orders.length > 0 ? ` (${orders.length})` : ''}` },
     { id: 'finalizadas', label: 'Finalizadas' },
     { id: 'saque',      label: 'Carteira' },
   ];
@@ -327,47 +329,27 @@ export default function DriverPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-8">
+    <div className="min-h-screen bg-[#f6f5f2] pb-24">
       {/* cabeçalho */}
-      <div className="sticky top-0 z-10 border-b border-gray-200 bg-white px-4 py-3 shadow-sm">
+      <div className="border-b border-gray-200 bg-white px-4 py-5 shadow-sm">
         <div className="mx-auto flex max-w-md items-center justify-between">
           <div>
-            <p className="text-base font-semibold leading-tight">Minhas entregas</p>
-            <p className="text-xs text-gray-400">Olá, {profile?.name}</p>
+            <p className="text-xl font-bold leading-tight tracking-tight text-slate-900">Minhas entregas</p>
+            <p className="mt-1 text-xs text-gray-500">Olá, {profile?.name}</p>
           </div>
           <div className="flex items-center gap-3">
             <div className="text-right">
               <p className="text-xs text-gray-400">Saldo</p>
-              <p className="text-sm font-bold text-green-700">{balance === null ? '—' : `R$ ${balance.toFixed(2)}`}</p>
+              <p className="text-base font-bold text-green-700">{balance === null ? '—' : `R$ ${fmtBRL(balance)}`}</p>
               {balanceError && <p className="max-w-32 text-xs text-red-600">{balanceError}</p>}
             </div>
             <button onClick={signOut} className="text-xs text-gray-400 hover:text-gray-700">Sair</button>
           </div>
         </div>
 
-        <div className="mx-auto mt-2 max-w-md">
-          <IfoodChatWidget />
-        </div>
-
-        {/* abas */}
-        <div className="mx-auto mt-2 flex max-w-md gap-0 border-b border-gray-100">
-          {tabs.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`flex-1 py-2 text-xs font-medium transition ${
-                tab === t.id
-                  ? 'border-b-2 border-brand-500 text-brand-600'
-                  : 'text-gray-400'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
       </div>
 
-      <div className={`mx-auto max-w-md px-4 pt-4 ${showFixedActions ? 'pb-40' : ''}`}>
+      <div className={`mx-auto max-w-md px-4 pt-5 ${showFixedActions ? 'pb-48' : 'pb-8'}`}>
         {tab === 'disponiveis' && (
           <div className="space-y-3">
             <DeliveryGroupSuggestions orders={availableOrders} />
@@ -578,7 +560,7 @@ export default function DriverPage() {
         )}
       </div>
       {showFixedActions && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white/95 px-4 pt-3 pb-4 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] backdrop-blur">
+        <div className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 border-t border-gray-200 bg-white/95 px-4 pt-3 pb-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] backdrop-blur">
           <div className="mx-auto max-w-md space-y-2">
             {readyOrdersToDispatch.length > 0 && (
               <button
@@ -602,7 +584,10 @@ export default function DriverPage() {
                     >
                       Iniciar rota
                       {route.batches.length > 1 ? ` (${index + 1}/${route.batches.length})` : ''}
-                      {' '}· {batch.stops.length} paradas
+                      {batch.stops.some(stop => stop !== STORE_RETURN_ADDRESS)
+                        ? ` · ${batch.stops.filter(stop => stop !== STORE_RETURN_ADDRESS).length} parada(s)`
+                        : ' · Retorno à loja'}
+                      {' '}· Google Maps
                     </a>
                   ))
                 : (
@@ -618,6 +603,17 @@ export default function DriverPage() {
           </div>
         </div>
       )}
+      <NavigationAppPicker value={navigationApp} onChange={selectNavigationApp} />
+      <IfoodChatWidget variant="floating" autoShow />
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">
+        {tabs.map(t => (
+          <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
+            className={`flex flex-1 flex-col items-center gap-1 px-1 py-2 text-xs font-semibold ${tab === t.id ? 'text-brand-600' : 'text-slate-500'}`}>
+            <NavigationIcon name={{ disponiveis: 'available', ativas: 'deliveries', finalizadas: 'finished', saque: 'wallet' }[t.id]} />
+            {t.label}
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // src/components/OrderCard.jsx
 import { useEffect, useState } from 'react';
 import { useApi } from '../lib/useApi';
-import { Button, Badge, SectionLabel, ErrorMsg } from '../lib/ui';
+import { Button, Badge, ErrorMsg } from '../lib/ui';
 import CountdownTimer from './CountdownTimer';
 import { ORDER_STATUS, fmtBRL, fmtDate } from '../lib/constants';
 import { supabase } from '../supabaseClient';
@@ -27,6 +27,7 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
   const [cancellationPending, setCancellationPending] = useState(false);
   const [showProblemEditor, setShowProblemEditor] = useState(false);
   const [problemReason, setProblemReason] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
 
   useEffect(() => {
     setAddressInput(order.manual_navigation_address || '');
@@ -146,21 +147,31 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
 
   const driverName = drivers.find(d => d.id === order.driver_id)?.name;
   const loading = (k) => loadingKey === k;
+  const itemCount = (order.order_items || []).reduce((total, item) => total + Number(item.quantity || 0), 0);
 
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm space-y-3">
-      {/* cabeçalho */}
+    <article className="space-y-2 rounded-2xl border border-[#e4e1dc] bg-white p-3.5 text-[#1a1b20] shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate font-semibold text-sm text-gray-800">{order.customer_name}</p>
-          <p className="truncate text-xs text-gray-400">
-            {[order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ')}
-          </p>
-          {order.display_id && <p className="text-xs text-gray-300">#{order.display_id}</p>}
+          <p className="break-words text-base font-bold leading-tight">{order.display_id ? `#${order.display_id} · ` : ''}{order.customer_name}</p>
         </div>
-        <Badge color={status.color}>{status.label}</Badge>
+        <span className="shrink-0 whitespace-nowrap"><Badge color={order.status === 'recebido' ? 'blue' : order.status === 'em_rota' ? 'teal' : status.color}>{order.status === 'recebido' ? 'Novo' : status.label}</Badge></span>
       </div>
       <DirectionBadge order={order} routeGroup={routeGroup} />
+      <p className="break-words text-sm text-[#68696e]">
+        {order.manual_navigation_address || order.route_label || [order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ') || 'Endereço não informado'}
+      </p>
+      {['recebido', 'em_preparo'].includes(order.status) && (
+        <p className="text-sm">{itemCount} {itemCount === 1 ? 'item' : 'itens'} · R$ {fmtBRL(order.total_value)}
+          {order.status === 'recebido' && <> · <span className={order.payment_category === 'online' ? 'font-semibold text-green-700' : 'font-semibold'}>{order.payment_category}</span></>}
+        </p>
+      )}
+      {order.status === 'recebido' && (
+        <CountdownTimer target={new Date(new Date(order.created_at).getTime() + 8 * 60 * 1000)} label="Aceitar em" />
+      )}
+      {order.status === 'em_preparo' && order.delivery_date_time && (
+        <CountdownTimer target={order.delivery_date_time} label="Previsão" />
+      )}
 
       {order.cliente?.problematic && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3">
@@ -170,6 +181,74 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
           )}
         </div>
       )}
+      {cancellationPending && order.status !== 'cancelado' && (
+        <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">Cancelamento solicitado; aguardando confirmação do iFood.</p>
+      )}
+      <ErrorMsg message={error} />
+
+      {order.status === 'recebido' && (
+        <div className={`flex gap-2 ${cancellationReasons.length ? 'flex-col-reverse' : 'flex-row lg:flex-col-reverse'}`}>
+          {cancellationReasons.length === 0 ? (
+            <Button variant="secondary" size="lg" onClick={loadCancellationReasons} disabled={loading('reasons')}
+              className="!border !border-[#dedbd6] !py-3 !text-red-700">
+              {loading('reasons') ? 'Consultando motivos...' : 'Cancelar'}
+            </Button>
+          ) : (
+            <div className="space-y-2">
+              <select value={selectedCancellation} onChange={e => { setSelectedCancellation(e.target.value); setError(''); }}
+                aria-label="Motivo de cancelamento" className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm">
+                <option value="">Selecione o motivo no iFood</option>
+                {cancellationReasons.map((reason, index) => {
+                  const code = getCancellationCode(reason);
+                  return <option key={`${code}-${index}`} value={String(code)}>{code} - {reason.description || reason.reason || reason.name || code}</option>;
+                })}
+              </select>
+              <Button variant="danger" size="lg" onClick={cancelOrder} disabled={loading('cancel') || cancellationPending}>
+                {loading('cancel') ? 'Cancelando...' : 'Confirmar cancelamento'}
+              </Button>
+            </div>
+          )}
+          <Button variant="primary" size="lg" onClick={accept} disabled={loading('accept')} className="!py-3">
+            {loading('accept') ? 'Aceitando...' : 'Aceitar pedido'}
+          </Button>
+        </div>
+      )}
+      {order.status === 'em_preparo' && (
+        <Button variant="blue" size="lg" onClick={markReady} disabled={loading('ready')}
+          className="w-full !bg-purple-700 !py-3 hover:!bg-purple-800">
+          {loading('ready') ? 'Atualizando...' : 'Marcar como pronto'}
+        </Button>
+      )}
+      {order.status === 'pronto' && !order.driver_id && <p className="text-sm text-amber-700">Aguardando entregador</p>}
+      {order.status === 'pronto' && <CallCustomer order={order} />}
+      {order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at) && (
+        <div className="space-y-2">
+          <p className="text-xs text-amber-700">
+            {order.ifood_dispatched_at
+              ? 'Despacho solicitado ao iFood; aguardando confirmação.'
+              : 'Não foi possível confirmar a resposta do iFood. Confira o pedido no Gestor de Pedidos antes de escolher uma ação.'}
+          </p>
+          <Button variant="blue" size="lg" onClick={reconcileDispatch}
+            disabled={loading('reconcile') || loading('release-dispatch')}>
+            {loading('reconcile') ? 'Sincronizando...' : 'Confirmar despacho no iFood'}
+          </Button>
+          {order.ifood_dispatching_at && !order.ifood_dispatched_at && (
+            <Button variant="danger" onClick={releaseDispatch} disabled={loading('reconcile') || loading('release-dispatch')}>
+              {loading('release-dispatch') ? 'Liberando...' : 'Liberar nova tentativa'}
+            </Button>
+          )}
+        </div>
+      )}
+      {order.status === 'em_rota' && (
+        <>
+          <p className="text-sm text-gray-500">Em rota com {driverName || '—'}</p>
+          <Button variant="secondary" size="lg" className="!border !border-[#dedbd6] !py-3 !text-gray-800"
+            onClick={() => { setShowDetails(true); setShowAddress(true); }}>Alterar endereço</Button>
+        </>
+      )}
+      <details open={showDetails} onToggle={event => setShowDetails(event.currentTarget.open)} className="group pt-1">
+        <summary className="cursor-pointer text-xs font-medium text-gray-500 hover:text-gray-800">Detalhes e outras ações</summary>
+        <div className="mt-3 space-y-3 border-t border-gray-100 pt-3">
       {order.ifood_customer_id && (
         <div className="space-y-2">
           {order.cliente?.problematic ? (
@@ -224,14 +303,6 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         </div>
       )}
 
-      {/* temporizador */}
-      {order.status === 'recebido' && (
-        <CountdownTimer target={new Date(new Date(order.created_at).getTime() + 8 * 60 * 1000)} label="Aceitar em" />
-      )}
-      {['em_preparo', 'pronto', 'em_rota'].includes(order.status) && order.delivery_date_time && (
-        <CountdownTimer target={order.delivery_date_time} label="Previsão" />
-      )}
-
       {/* itens */}
       <ul className="text-xs text-gray-600 space-y-0.5">
         {order.order_items?.map(item => (
@@ -252,9 +323,8 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         </Badge>
       </div>
       <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} />
-      {!['entregue', 'cancelado'].includes(order.status) && <CallCustomer order={order} />}
+      {!['entregue', 'cancelado', 'pronto'].includes(order.status) && <CallCustomer order={order} />}
 
-      <ErrorMsg message={error} />
       {canEditAddress && (
         <div className="space-y-2">
           {order.manual_navigation_address && <p className="text-xs text-amber-700">Endereço de navegação alterado: {order.manual_navigation_address}</p>}
@@ -284,11 +354,6 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
             </div>
           )}
         </div>
-      )}
-      {cancellationPending && order.status !== 'cancelado' && (
-        <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">
-          Cancelamento solicitado; aguardando confirmação do iFood.
-        </p>
       )}
 
       {order.driver_id && ['recebido', 'em_preparo', 'pronto', 'em_rota'].includes(order.status) && (
@@ -371,20 +436,15 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
           )}
         </div>
       )}
-      {!order.driver_id && ['recebido', 'em_preparo', 'pronto'].includes(order.status) && (
+      {!order.driver_id && ['recebido', 'em_preparo'].includes(order.status) && (
         <p className="border-t border-gray-100 pt-3 text-xs text-amber-700">
           Aguardando um entregador aceitar este pedido.
         </p>
       )}
 
       {/* ações por status */}
-      {['recebido', 'em_preparo', 'pronto'].includes(order.status) && (
+      {['em_preparo', 'pronto'].includes(order.status) && (
         <div className="space-y-2">
-          {order.status === 'recebido' && (
-            <Button variant="primary" size="lg" onClick={accept} disabled={loading('accept')}>
-              {loading('accept') ? 'Aceitando...' : 'Aceitar pedido'}
-            </Button>
-          )}
           {cancellationReasons.length === 0 ? (
             <Button variant="danger" size="lg" onClick={loadCancellationReasons} disabled={loading('reasons')}>
               {loading('reasons') ? 'Consultando motivos...' : 'Cancelar pedido'}
@@ -412,49 +472,13 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         </div>
       )}
 
-      {order.status === 'em_preparo' && (
-        <Button variant="blue" size="lg" onClick={markReady} disabled={loading('ready')}
-          className="w-full !bg-purple-600 hover:!bg-purple-700">
-          {loading('ready') ? 'Atualizando...' : 'Marcar como pronto'}
-        </Button>
-      )}
-
-      {order.status === 'pronto' && (
-        <div className="space-y-2">
-          {order.ifood_dispatching_at && !order.ifood_dispatched_at && (
-            <p className="text-xs text-amber-700">
-              Não foi possível confirmar a resposta do iFood. Confira o pedido no Gestor de Pedidos antes de escolher uma ação.
-            </p>
-          )}
-          {order.ifood_dispatched_at && (
-            <p className="text-xs text-amber-700">Despacho solicitado ao iFood; aguardando confirmação.</p>
-          )}
-          {(order.ifood_dispatched_at || order.ifood_dispatching_at) && (
-            <div className="space-y-2">
-              <Button variant="blue" size="lg" onClick={reconcileDispatch}
-                disabled={loading('reconcile') || loading('release-dispatch')}>
-                {loading('reconcile') ? 'Sincronizando...' : 'Confirmar despacho no iFood'}
-              </Button>
-              {order.ifood_dispatching_at && !order.ifood_dispatched_at && (
-                <Button variant="danger" onClick={releaseDispatch}
-                  disabled={loading('reconcile') || loading('release-dispatch')}>
-                  {loading('release-dispatch') ? 'Liberando...' : 'Liberar nova tentativa'}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {order.status === 'em_rota' && (
-        <p className="text-xs text-gray-400">Em rota com {driverName ?? '—'} · aguardando confirmação</p>
-      )}
-
       {order.status === 'entregue' && order.delivered_at && (
         <p className="text-xs text-gray-400">Entregue em {fmtDate(order.delivered_at)}{driverName ? ` por ${driverName}` : ''}</p>
       )}
 
       {order.status === 'cancelado' && <p className="text-xs text-red-400">Pedido cancelado.</p>}
-    </div>
+        </div>
+      </details>
+    </article>
   );
 }

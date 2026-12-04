@@ -91,10 +91,11 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
   });
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
-          <p className="font-semibold">{order.customer_name}</p>
+          {order.display_id && <p className="mb-2 text-xs text-slate-500">Pedido #{order.display_id}</p>}
+          <p className="text-base font-bold text-slate-900">{order.customer_name}</p>
           <p className="whitespace-pre-line text-sm text-gray-600">
             {navigationAddress || 'Endereço não informado'}
           </p>
@@ -102,7 +103,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${
             order.status === 'em_rota'
-              ? 'bg-blue-100 text-blue-700'
+              ? 'bg-teal-100 text-teal-700'
               : order.status === 'pronto'
                 ? 'bg-purple-100 text-purple-700'
                 : 'bg-amber-100 text-amber-700'
@@ -122,14 +123,13 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
 
       <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} />
 
-      {order.status === 'em_rota' && order.delivery_date_time && (
-        <div className="mb-3">
+      <div className={`mb-3 grid gap-2 ${order.status === 'em_rota' && order.delivery_date_time ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        {order.status === 'em_rota' && order.delivery_date_time && (
           <CountdownTimer target={order.delivery_date_time} label="Previsão de entrega" size="lg" />
-        </div>
-      )}
-
-      <div className="mb-3">
+        )}
         <PaymentBadge category={order.payment_category} value={pendingValue} />
+      </div>
+      <div className="mb-3">
         <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} className="mt-2" />
         {hasCashChangeFor && (
           <div className="mt-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-center text-sm text-blue-900">
@@ -141,16 +141,22 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
         )}
       </div>
 
-      <ul className="mb-3 space-y-1 text-sm text-gray-700">
-        {order.order_items?.map((item) => (
+      <ul className="mb-3 flex flex-wrap gap-x-1 text-sm text-gray-600">
+        {order.order_items?.map((item, index) => (
           <li key={item.id}>
-            {item.quantity}x {item.name}
+            {index > 0 && '· '}{item.quantity}x {item.name}
           </li>
         ))}
       </ul>
 
-      <div className="mb-3">
-        <CallCustomer order={order} />
+      <div className="mb-3 grid grid-cols-2 gap-2">
+        <CallCustomer order={order} showLocalizer={false} />
+        {order.status === 'em_rota' && (
+          <button onClick={handleCopyAddress} disabled={!copyAddress}
+            className="rounded-lg border border-gray-300 px-2 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">
+            {copied ? 'Endereço copiado!' : copyAddress ? 'Copiar endereço' : 'Endereço indisponível'}
+          </button>
+        )}
       </div>
 
       {order.status === 'em_rota' && (
@@ -177,21 +183,10 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
                   </button>
                 )
           )}
-          <div className="flex gap-2">
-            <button
-              onClick={handleCopyAddress}
-              disabled={!copyAddress}
-              className="flex-1 rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              {copied ? 'Endereço copiado!' : copyAddress ? 'Copiar endereço' : 'Endereço indisponível'}
-            </button>
-            <button
-              onClick={() => setShowModal(true)}
-              className="flex-1 rounded-lg bg-brand-500 py-2 text-sm font-medium text-white hover:bg-brand-600"
-            >
-              Confirmar entrega
-            </button>
-          </div>
+          <button onClick={() => setShowModal(true)}
+            className="w-full rounded-lg bg-brand-500 py-3 text-sm font-semibold text-white hover:bg-brand-600">
+            Confirmar entrega{order.display_id ? ` · Pedido #${order.display_id}` : ''}
+          </button>
         </div>
       )}
 
