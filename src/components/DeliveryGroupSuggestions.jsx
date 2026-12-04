@@ -14,7 +14,7 @@ export default function DeliveryGroupSuggestions({ orders }) {
     return order ? `#${order.display_id || order.id.slice(0, 8)} — ${order.street || order.customer_name || 'Pedido'}` : 'Pedido indisponível';
   };
   const signature = orders.filter(order => currentSelected.includes(order.id))
-    .map(order => `${order.id}:${order.latitude}:${order.longitude}:${order.route_latitude}:${order.route_longitude}`).join('|');
+    .map(order => `${order.id}:${order.latitude}:${order.longitude}`).join('|');
 
   function toggle(id) {
     setResult(null);

@@ -9,6 +9,7 @@ import IfoodChatWidget from '../components/IfoodChatWidget';
 import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
+import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
 import {
   buildGoogleMapsRouteBatches,
   buildWazeDestinationUrl,
@@ -52,6 +53,9 @@ export default function DriverPage() {
   const [routePlan, setRoutePlan] = useState(null);
   const [routePlanning, setRoutePlanning] = useState(false);
   const [routePlanError, setRoutePlanError] = useState('');
+  const [routeDistanceResult, setRouteDistanceResult] = useState(null);
+  const [recalculatingDistances, setRecalculatingDistances] = useState(false);
+  const [routeDistanceError, setRouteDistanceError] = useState('');
   const balanceRequest = useRef(0);
 
   const loadOrders = useCallback(async () => {
@@ -72,14 +76,21 @@ export default function DriverPage() {
   }, [session]);
 
   const loadAvailableOrders = useCallback(async () => {
-    const { data, error } = await supabase.rpc('get_available_delivery_orders');
-    if (error) {
-      console.error('Não foi possível carregar os pedidos disponíveis', error);
+    const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
+      supabase.rpc('get_available_delivery_orders'),
+      supabase.rpc('get_available_order_directions')
+    ]);
+    if (error || directionsError) {
+      console.error('Não foi possível carregar os pedidos disponíveis', error || directionsError);
       setAvailableOrdersError('Não foi possível carregar os pedidos disponíveis. Atualize a página ou tente novamente.');
       return;
     }
     setAvailableOrdersError('');
-    setAvailableOrders(data || []);
+    const coordinatesById = new Map((directions || []).map(row => [row.id, row]));
+    setAvailableOrders((data || []).map(order => ({
+      ...order,
+      ...(coordinatesById.get(order.id) || {})
+    })));
   }, []);
 
   const loadFinishedOrders = useCallback(async () => {
@@ -209,7 +220,11 @@ export default function DriverPage() {
   ];
 
   const routeOrders = orders.filter((order) => order.status === 'em_rota');
-  const routeOrderKey = order => `${order.latitude}:${order.longitude}:${order.route_latitude}:${order.route_longitude}`;
+  const routeOrderKey = order => `${order.latitude}:${order.longitude}`;
+  const routeDistanceSignature = routeOrders.map(order => `${order.id}:${routeOrderKey(order)}`).join('|');
+  const currentRouteDistances = routeDistanceResult?.signature === routeDistanceSignature
+    ? routeDistanceResult.distances
+    : {};
   const planValid = routePlan && routeOrders.every(order => routePlan.keys[order.id] === routeOrderKey(order));
   const orderedRouteOrders = planValid
     ? [...routeOrders].sort((a, b) => routePlan.ids.indexOf(a.id) - routePlan.ids.indexOf(b.id))
@@ -223,6 +238,7 @@ export default function DriverPage() {
     ...getGoogleMapsDestination(order)
   }));
   const ordersWithoutCoordinates = routeStops.filter((stop) => !stop.destination).length;
+  const ordersWithoutIfoodCoordinates = routeOrders.filter(order => !getStoreToOrderDistance(order)).length;
   const route = routeOrders.length === 0 || ordersWithoutCoordinates
     ? { batches: [], failedIndex: -1 }
     : buildGoogleMapsRouteBatches([
@@ -260,6 +276,25 @@ export default function DriverPage() {
       setRoutePlanError(error.message);
     } finally {
       setRoutePlanning(false);
+    }
+  }
+
+  async function recalculateRouteDistances() {
+    const signature = routeDistanceSignature;
+    setRecalculatingDistances(true);
+    setRouteDistanceError('');
+    try {
+      const response = await call('/api/driver/request-withdrawal', {
+        body: { action: 'recalculate_route_distances', orderIds: routeOrders.map(order => order.id) }
+      });
+      setRouteDistanceResult({
+        signature,
+        distances: Object.fromEntries(response.distances.map(item => [item.orderId, item.distanceKm]))
+      });
+    } catch (error) {
+      setRouteDistanceError(error.message);
+    } finally {
+      setRecalculatingDistances(false);
     }
   }
 
@@ -393,13 +428,24 @@ export default function DriverPage() {
                 {dispatchMessage && (
                   <p className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{dispatchMessage}</p>
                 )}
-                {routeOrders.length > 1 && (
+                {routeOrders.length > 0 && (
                   <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-xs">
-                    <button type="button" onClick={planRoute} disabled={routePlanning || ordersWithoutCoordinates > 0}
-                      className="rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
-                      {routePlanning ? 'Calculando...' : 'Sugerir melhor ordem'}
-                    </button>
-                    <p>A ordem é calculada a partir da loja, sem considerar trânsito ou retorno. Use antes de sair.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={recalculateRouteDistances}
+                        disabled={recalculatingDistances || ordersWithoutIfoodCoordinates > 0}
+                        className="rounded-lg bg-green-700 px-3 py-2 font-semibold text-white disabled:opacity-50">
+                        {recalculatingDistances ? 'Recalculando...' : 'Recalcular distâncias'}
+                      </button>
+                      {routeOrders.length > 1 && (
+                        <button type="button" onClick={planRoute}
+                          disabled={routePlanning || ordersWithoutIfoodCoordinates > 0}
+                          className="rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
+                          {routePlanning ? 'Calculando...' : 'Sugerir melhor ordem'}
+                        </button>
+                      )}
+                    </div>
+                    <p>As distâncias são calculadas da última entrega concluída (ou da loja, se ainda não houver), sem alterar o repasse.</p>
+                    {routeDistanceError && <p className="text-red-700">{routeDistanceError}</p>}
                     {routePlanError && <p className="text-red-700">{routePlanError}</p>}
                     {routePlan && !planValid && <p className="text-amber-700">Os pedidos ou coordenadas mudaram. Calcule novamente.</p>}
                     {planValid && <p className="font-semibold text-blue-800">Ordem sugerida: {orderedRouteOrders.map(order => `#${order.display_id || order.id.slice(0, 8)}`).join(' → ')}</p>}
@@ -407,7 +453,12 @@ export default function DriverPage() {
                 )}
                 {ordersWithoutCoordinates > 0 && (
                   <p className="mt-1 text-center text-xs text-red-600">
-                    {ordersWithoutCoordinates} entrega(s) sem coordenadas válidas. Avise o administrador.
+                    {ordersWithoutCoordinates} entrega(s) sem endereço de navegação válido. Avise o administrador.
+                  </p>
+                )}
+                {ordersWithoutIfoodCoordinates > 0 && (
+                  <p className="mt-1 text-center text-xs text-red-600">
+                    {ordersWithoutIfoodCoordinates} entrega(s) sem coordenadas originais do iFood; o recálculo e a ordem sugerida estão indisponíveis.
                   </p>
                 )}
                 {route.failedIndex >= 0 && (
@@ -433,6 +484,7 @@ export default function DriverPage() {
                   key={o.id}
                   order={o}
                   navigationApp={navigationApp}
+                  currentDistanceKm={currentRouteDistances[o.id]}
                   onChanged={loadOrders}
                 />
               ))}

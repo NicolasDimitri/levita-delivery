@@ -7,8 +7,9 @@ import { buildWazeDestinationUrl, getGoogleMapsDestination, getOrderCopyAddress 
 import { useApi } from '../lib/useApi';
 import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
+import DirectionBadge from './DirectionBadge';
 
-export default function DeliveryCard({ order, navigationApp, onChanged }) {
+export default function DeliveryCard({ order, navigationApp, onChanged, currentDistanceKm }) {
   const [copied, setCopied] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
@@ -48,6 +49,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
     order.reference && `Referência: ${order.reference}`
   ].filter(Boolean);
   const fullAddress = addressLines.join('\n');
+  const navigationAddress = order.manual_navigation_address || order.route_label || fullAddress;
   const statusLabel = order.status === 'em_rota'
     ? 'Em rota'
     : order.status === 'recebido'
@@ -94,7 +96,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
         <div>
           <p className="font-semibold">{order.customer_name}</p>
           <p className="whitespace-pre-line text-sm text-gray-600">
-            {fullAddress || 'Endereço não informado'}
+            {navigationAddress || 'Endereço não informado'}
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
@@ -117,6 +119,8 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
           )}
         </div>
       </div>
+
+      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} />
 
       {order.status === 'em_rota' && order.delivery_date_time && (
         <div className="mb-3">

@@ -5,9 +5,9 @@ import { Button, Badge, SectionLabel, ErrorMsg } from '../lib/ui';
 import CountdownTimer from './CountdownTimer';
 import { ORDER_STATUS, fmtBRL, fmtDate } from '../lib/constants';
 import { supabase } from '../supabaseClient';
-import { getOrderDestinationCoordinates, parseCoordinatePair } from '../../lib/deliveryAddress';
 import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
+import DirectionBadge from './DirectionBadge';
 
 export { ORDER_STATUS };
 
@@ -15,34 +15,30 @@ function getCancellationCode(reason) {
   return reason.cancelCodeId ?? reason.cancellationCode ?? reason.code ?? reason.id ?? '';
 }
 
-export default function OrderCard({ order, drivers, onChanged }) {
+export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
   const { call } = useApi();
   const [loadingKey, setLoadingKey] = useState(null);
   const [showDriverSelector, setShowDriverSelector] = useState(false);
   const [cancellationReasons, setCancellationReasons] = useState([]);
   const [selectedCancellation, setSelectedCancellation] = useState('');
-  const [showCoordinates, setShowCoordinates] = useState(false);
-  const [coordinateInput, setCoordinateInput] = useState('');
-  const [addressSearch, setAddressSearch] = useState('');
-  const [addressResults, setAddressResults] = useState(null);
+  const [showAddress, setShowAddress] = useState(false);
+  const [addressInput, setAddressInput] = useState(order.manual_navigation_address || '');
   const [error, setError] = useState('');
   const [cancellationPending, setCancellationPending] = useState(false);
   const [showProblemEditor, setShowProblemEditor] = useState(false);
   const [problemReason, setProblemReason] = useState('');
 
   useEffect(() => {
-    const coordinates = getOrderDestinationCoordinates(order);
-    setCoordinateInput(coordinates ? `${coordinates.latitude}, ${coordinates.longitude}` : '');
-  }, [order.latitude, order.longitude, order.route_latitude, order.route_longitude]);
+    setAddressInput(order.manual_navigation_address || '');
+  }, [order.id, order.manual_navigation_address]);
 
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
-  const coordinates = getOrderDestinationCoordinates(order);
-  const canEditCoordinates = !['entregue', 'cancelado'].includes(order.status);
+  const canEditAddress = !['entregue', 'cancelado'].includes(order.status);
 
   async function run(key, fn) {
     setLoadingKey(key);
     setError('');
-    try { await fn(); if (key !== 'geocode') onChanged?.(); }
+    try { await fn(); onChanged?.(); }
     catch (e) { setError(e.message); }
     finally { setLoadingKey(null); }
   }
@@ -89,27 +85,19 @@ export default function OrderCard({ order, drivers, onChanged }) {
     body: { orderId: order.id, action: 'ready' }
   }));
 
-  const saveCoordinates = (restore = false) => run('coordinates', async () => {
-    const value = restore ? null : parseCoordinatePair(coordinateInput);
-    if (!restore && !value) throw new Error('Informe latitude e longitude válidas, separadas por vírgula.');
+  const saveAddress = (restore = false) => run('address', async () => {
+    const value = restore ? null : addressInput.trim();
+    if (!restore && (!value || value.length > 250)) throw new Error('Informe um endereço de até 250 caracteres.');
     const { data: updated, error: updateError } = await supabase
       .from('orders')
-      .update({ route_latitude: value?.latitude ?? null, route_longitude: value?.longitude ?? null })
+      .update({ manual_navigation_address: value })
       .eq('id', order.id)
       .in('status', ['recebido', 'em_preparo', 'pronto', 'em_rota'])
       .select('id')
       .maybeSingle();
     if (updateError) throw updateError;
     if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
-    setShowCoordinates(false);
-  });
-
-  const searchAddress = () => run('geocode', async () => {
-    setAddressResults(null);
-    const result = await call('/api/driver/request-withdrawal', {
-      body: { action: 'geocode_address', address: addressSearch }
-    });
-    setAddressResults(result.results);
+    setShowAddress(false);
   });
 
   const saveCustomerProblem = () => run('customer-problem', async () => {
@@ -172,6 +160,7 @@ export default function OrderCard({ order, drivers, onChanged }) {
         </div>
         <Badge color={status.color}>{status.label}</Badge>
       </div>
+      <DirectionBadge order={order} routeGroup={routeGroup} />
 
       {order.cliente?.problematic && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3">
@@ -266,62 +255,29 @@ export default function OrderCard({ order, drivers, onChanged }) {
       {!['entregue', 'cancelado'].includes(order.status) && <CallCustomer order={order} />}
 
       <ErrorMsg message={error} />
-      {canEditCoordinates && (
+      {canEditAddress && (
         <div className="space-y-2">
-          {!coordinates && <p className="text-xs text-red-700">Coordenadas indisponíveis; informe a localização correta.</p>}
-          {order.route_latitude != null && <p className="text-xs text-amber-700">Localização corrigida pelo administrador.</p>}
-          <Button variant="secondary" onClick={() => setShowCoordinates(value => !value)}>
-            {showCoordinates ? 'Fechar localização' : 'Alterar localização'}
+          {order.manual_navigation_address && <p className="text-xs text-amber-700">Endereço de navegação alterado: {order.manual_navigation_address}</p>}
+          <Button variant="secondary" onClick={() => setShowAddress(value => !value)}>
+            {showAddress ? 'Fechar endereço' : 'Alterar endereço'}
           </Button>
-          {showCoordinates && (
+          {showAddress && (
             <div className="space-y-2 rounded-xl border border-gray-200 p-3">
-              <label className="block text-xs text-gray-600" htmlFor={`address-search-${order.id}`}>
-                Pesquisar endereço ou lugar
+              <label className="block text-xs text-gray-600" htmlFor={`address-${order.id}`}>
+                Rua, número ou nome do local
               </label>
-              <div className="flex gap-2">
-                <input id={`address-search-${order.id}`} type="text" value={addressSearch}
-                  onChange={event => { setAddressSearch(event.target.value); setAddressResults(null); }}
-                  placeholder="Rua, número, bairro, cidade"
-                  className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-                <Button variant="secondary" onClick={searchAddress} disabled={loading('geocode')}>
-                  {loading('geocode') ? 'Buscando...' : 'Buscar'}
-                </Button>
-              </div>
-              {addressResults && (
-                addressResults.length ? <div className="space-y-2">
-                  <p className="text-xs text-amber-700">Confira o local no mapa antes de salvar. A busca pode ser imprecisa.</p>
-                  {addressResults.map((item, index) => (
-                    <div key={`${item.latitude}-${item.longitude}-${index}`} className="rounded-lg bg-gray-50 p-2 text-xs">
-                      <p>{item.label}</p>
-                      <div className="mt-1 flex gap-3">
-                        <button type="button" className="font-semibold text-blue-700"
-                          onClick={() => setCoordinateInput(`${item.latitude}, ${item.longitude}`)}>Selecionar</button>
-                        <a className="text-blue-700 underline" target="_blank" rel="noopener noreferrer"
-                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${item.latitude},${item.longitude}`)}`}>Ver no mapa</a>
-                      </div>
-                    </div>
-                  ))}
-                </div> : <p className="text-xs text-amber-700">Nenhum resultado encontrado. Tente outro endereço ou informe as coordenadas.</p>
-              )}
-              <label className="block text-xs text-gray-600" htmlFor={`coordinates-${order.id}`}>
-                Latitude, longitude em graus decimais
-              </label>
-              <input
-                id={`coordinates-${order.id}`}
-                type="text"
-                value={coordinateInput}
-                onChange={event => setCoordinateInput(event.target.value)}
-                placeholder="-7.223361, -35.936778"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              />
-              <p className="text-xs text-gray-500">A correção será usada na rota e no cálculo do repasse.</p>
+              <input id={`address-${order.id}`} type="text" maxLength={250}
+                value={addressInput} onChange={event => setAddressInput(event.target.value)}
+                placeholder="Rua, número, bairro ou nome do local"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+              <p className="text-xs text-gray-500">O endereço será enviado ao GPS. O repasse continuará usando as coordenadas do iFood.</p>
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => saveCoordinates()} disabled={loading('coordinates')}>
-                  {loading('coordinates') ? 'Salvando...' : 'Salvar localização'}
+                <Button onClick={() => saveAddress()} disabled={loading('address')}>
+                  {loading('address') ? 'Salvando...' : 'Salvar endereço'}
                 </Button>
-                {order.route_latitude != null && (
-                  <Button variant="secondary" onClick={() => saveCoordinates(true)} disabled={loading('coordinates')}>
-                    Usar localização do iFood
+                {order.manual_navigation_address && (
+                  <Button variant="secondary" onClick={() => saveAddress(true)} disabled={loading('address')}>
+                    Remover endereço alterado
                   </Button>
                 )}
               </div>

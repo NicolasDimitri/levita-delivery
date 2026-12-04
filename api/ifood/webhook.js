@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { Buffer } from 'node:buffer';
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { getOrderDetails, classifyPayment } from '../../lib/ifood.js';
-import { getDeliveryCoordinates } from '../../lib/deliveryAddress.js';
+import { getDeliveryCoordinates, getPreviousRouteCorrection } from '../../lib/deliveryAddress.js';
 import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
 
 export const config = {
@@ -322,9 +322,7 @@ async function handlePlaced(event) {
     if (customerError) throw customerError;
   }
 
-  const { data: insertedOrder, error } = await supabaseAdmin
-    .from('orders')
-    .insert({
+  const orderData = {
       ifood_order_id: order.id,
       display_id: order.displayId,
       merchant_id: order.merchant?.id,
@@ -349,7 +347,12 @@ async function handlePlaced(event) {
       benefits_value: order.total?.benefits ?? 0,
       delivery_date_time: delivery.deliveryDateTime || null,
       status: 'recebido'
-    })
+  };
+  const correction = await getPreviousRouteCorrection(supabaseAdmin, customer.id, orderData);
+  if (correction) Object.assign(orderData, correction);
+  const { data: insertedOrder, error } = await supabaseAdmin
+    .from('orders')
+    .insert(orderData)
     .select()
     .single();
 
