@@ -11,8 +11,10 @@ import {
 } from '../../lib/ifood.js';
 import homologationHandler from '../../lib/ifood-homologation-handler.js';
 import { getWidgetConfig } from '../../lib/ifood-widget-config.js';
+import geocodeAddress from '../../lib/geocodeAddress.js';
 
 export default async function handler(req, res) {
+  if (req.query?.geocode === '1') return geocodeAddress(req, res);
   if (req.query?.widget === '1') {
     return getWidgetConfig(req, res, supabaseAdmin, process.env.IFOOD_MERCHANT_IDS);
   }

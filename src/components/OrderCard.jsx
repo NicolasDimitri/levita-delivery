@@ -1,13 +1,16 @@
 // src/components/OrderCard.jsx
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { Button, Badge, ErrorMsg } from '../lib/ui';
 import CountdownTimer from './CountdownTimer';
 import { ORDER_STATUS, fmtBRL, fmtDate } from '../lib/constants';
 import { supabase } from '../supabaseClient';
+import { getOrderDestinationCoordinates, parseCoordinatePair } from '../../lib/deliveryAddress';
 import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
+
+const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
 export { ORDER_STATUS };
 
@@ -23,6 +26,11 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
   const [selectedCancellation, setSelectedCancellation] = useState('');
   const [showAddress, setShowAddress] = useState(false);
   const [addressInput, setAddressInput] = useState(order.manual_navigation_address || '');
+  const [showCoordinates, setShowCoordinates] = useState(false);
+  const [coordinateInput, setCoordinateInput] = useState('');
+  const [mapAddress, setMapAddress] = useState(order.route_label || order.manual_navigation_address || '');
+  const [mapLocation, setMapLocation] = useState(null);
+  const [showMap, setShowMap] = useState(false);
   const [error, setError] = useState('');
   const [cancellationPending, setCancellationPending] = useState(false);
   const [showProblemEditor, setShowProblemEditor] = useState(false);
@@ -33,8 +41,16 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
     setAddressInput(order.manual_navigation_address || '');
   }, [order.id, order.manual_navigation_address]);
 
+  useEffect(() => {
+    const coordinates = getOrderDestinationCoordinates(order);
+    setCoordinateInput(coordinates ? `${coordinates.latitude}, ${coordinates.longitude}` : '');
+    setMapAddress(order.route_label || order.manual_navigation_address || '');
+    setMapLocation(null);
+  }, [order.id, order.latitude, order.longitude, order.route_latitude, order.route_longitude, order.route_label, order.manual_navigation_address]);
+
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
   const canEditAddress = !['entregue', 'cancelado'].includes(order.status);
+  const coordinates = getOrderDestinationCoordinates(order);
 
   async function run(key, fn) {
     setLoadingKey(key);
@@ -99,6 +115,32 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
     if (updateError) throw updateError;
     if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
     setShowAddress(false);
+  });
+
+  const saveCoordinates = (restore = false) => run('coordinates', async () => {
+    const value = restore ? null : parseCoordinatePair(coordinateInput);
+    if (!restore && !value) throw new Error('Informe latitude e longitude válidas, separadas por vírgula.');
+    const { data: updated, error: updateError } = await supabase.from('orders')
+      .update({ route_latitude: value?.latitude ?? null, route_longitude: value?.longitude ?? null, route_label: null, manual_navigation_address: null })
+      .eq('id', order.id)
+      .in('status', ['recebido', 'em_preparo', 'pronto', 'em_rota'])
+      .select('id').maybeSingle();
+    if (updateError) throw updateError;
+    if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
+    setShowCoordinates(false);
+  });
+
+  const saveMapLocation = () => run('coordinates', async () => {
+    if (!mapAddress.trim() || !mapLocation) throw new Error('Informe o endereço e selecione o ponto no mapa.');
+    const { data: updated, error: updateError } = await supabase.from('orders')
+      .update({ route_latitude: mapLocation.latitude, route_longitude: mapLocation.longitude, route_label: mapAddress.trim(), manual_navigation_address: null })
+      .eq('id', order.id)
+      .in('status', ['recebido', 'em_preparo', 'pronto', 'em_rota'])
+      .select('id').maybeSingle();
+    if (updateError) throw updateError;
+    if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
+    setShowMap(false);
+    setShowCoordinates(false);
   });
 
   const saveCustomerProblem = () => run('customer-problem', async () => {
@@ -328,6 +370,8 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
       {canEditAddress && (
         <div className="space-y-2">
           {order.manual_navigation_address && <p className="text-xs text-amber-700">Endereço de navegação alterado: {order.manual_navigation_address}</p>}
+          {!coordinates && <p className="text-xs text-red-700">Coordenadas indisponíveis; informe a localização correta.</p>}
+          {order.route_latitude != null && <p className="text-xs text-amber-700">Localização corrigida pelo administrador.</p>}
           <Button variant="secondary" onClick={() => setShowAddress(value => !value)}>
             {showAddress ? 'Fechar endereço' : 'Alterar endereço'}
           </Button>
@@ -340,7 +384,7 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
                 value={addressInput} onChange={event => setAddressInput(event.target.value)}
                 placeholder="Rua, número, bairro ou nome do local"
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-              <p className="text-xs text-gray-500">O endereço será enviado ao GPS. O repasse continuará usando as coordenadas do iFood.</p>
+              <p className="text-xs text-gray-500">O endereço será enviado ao GPS. O repasse usa as coordenadas corrigidas, se existirem, ou as do iFood.</p>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => saveAddress()} disabled={loading('address')}>
                   {loading('address') ? 'Salvando...' : 'Salvar endereço'}
@@ -349,6 +393,43 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
                   <Button variant="secondary" onClick={() => saveAddress(true)} disabled={loading('address')}>
                     Remover endereço alterado
                   </Button>
+                )}
+              </div>
+            </div>
+          )}
+          <Button variant="secondary" onClick={() => setShowCoordinates(value => !value)}>
+            {showCoordinates ? 'Fechar localização' : 'Selecionar localização no mapa ou por coordenadas'}
+          </Button>
+          {showCoordinates && (
+            <div className="space-y-2 rounded-xl border border-gray-200 p-3">
+              <label className="block text-xs text-gray-600" htmlFor={`coordinates-${order.id}`}>Latitude, longitude em graus decimais</label>
+              <input id={`coordinates-${order.id}`} type="text" value={coordinateInput}
+                onChange={event => setCoordinateInput(event.target.value)} placeholder="-7.223361, -35.936778"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+              <p className="text-xs text-gray-500">A correção será usada na rota e no cálculo do repasse e substituirá o endereço manual.</p>
+              <Button variant="secondary" onClick={() => setShowMap(value => !value)}>
+                {showMap ? 'Fechar mapa' : 'Selecionar no mapa'}
+              </Button>
+              {showMap && (
+                <div className="space-y-2">
+                  <label className="block text-xs text-gray-600" htmlFor={`map-address-${order.id}`}>Endereço correto</label>
+                  <input id={`map-address-${order.id}`} type="text" maxLength={250}
+                    value={mapAddress} onChange={event => { setMapAddress(event.target.value); setMapLocation(null); }}
+                    placeholder="Rua, número ou nome do local" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                  <Suspense fallback={<p className="text-xs">Carregando mapa...</p>}>
+                    <DeliveryLocationPicker address={mapAddress} city={order.city} state={order.state} onSelect={setMapLocation} />
+                  </Suspense>
+                  {mapLocation && <p className="text-xs text-green-700">Ponto selecionado: {mapLocation.latitude.toFixed(6)}, {mapLocation.longitude.toFixed(6)}</p>}
+                  <p className="text-xs text-gray-500">Será reaproveitado no próximo pedido apenas se o endereço e as coordenadas do iFood forem iguais.</p>
+                  <Button onClick={saveMapLocation} disabled={!mapAddress.trim() || !mapLocation || loading('coordinates')}>Confirmar e salvar ponto</Button>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => saveCoordinates()} disabled={loading('coordinates')}>
+                  {loading('coordinates') ? 'Salvando...' : 'Salvar localização'}
+                </Button>
+                {(order.route_latitude != null || order.manual_navigation_address) && (
+                  <Button variant="secondary" onClick={() => saveCoordinates(true)} disabled={loading('coordinates')}>Usar localização do iFood</Button>
                 )}
               </div>
             </div>

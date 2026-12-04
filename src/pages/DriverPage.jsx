@@ -394,23 +394,6 @@ export default function DriverPage() {
         {/* aba: em rota */}
         {tab === 'ativas' && (
           <>
-            <div className="mb-3 space-y-2 rounded-xl border border-gray-200 bg-white p-3">
-              <p className="text-xs font-semibold text-gray-600">Aplicativo de navegação</p>
-              <div className="flex gap-2">
-                {[{ id: 'google-maps', label: 'Google Maps' }, { id: 'waze', label: 'Waze' }].map(app => (
-                  <button key={app.id} type="button" aria-pressed={navigationApp === app.id}
-                    onClick={() => selectNavigationApp(app.id)}
-                    className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium ${navigationApp === app.id ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-gray-300 text-gray-600'}`}>
-                    {app.label}
-                  </button>
-                ))}
-              </div>
-              <a href={navigationApp === 'waze' ? buildWazeDestinationUrl(`${STORE_COORDINATES[1]},${STORE_COORDINATES[0]}`) : buildGoogleMapsRouteBatches([STORE_RETURN_ADDRESS]).batches[0].url}
-                target="_blank" rel="noopener noreferrer"
-                className="block rounded-lg border border-blue-600 px-3 py-2 text-center text-sm font-semibold text-blue-700">
-                Retornar à loja
-              </a>
-            </div>
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
             )}
@@ -426,8 +409,9 @@ export default function DriverPage() {
                   <p className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{dispatchMessage}</p>
                 )}
                 {routeOrders.length > 0 && (
-                  <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-xs">
-                    <div className="flex flex-wrap gap-2">
+                  <details className="rounded-xl border border-blue-100 bg-white p-3 text-xs">
+                    <summary className="cursor-pointer font-semibold text-blue-800">Planejamento da rota</summary>
+                    <div className="mt-2 flex flex-wrap gap-2">
                       <button type="button" onClick={recalculateRouteDistances}
                         disabled={recalculatingDistances || ordersWithoutIfoodCoordinates > 0}
                         className="rounded-lg bg-green-700 px-3 py-2 font-semibold text-white disabled:opacity-50">
@@ -441,12 +425,12 @@ export default function DriverPage() {
                         </button>
                       )}
                     </div>
-                    <p>As distâncias são calculadas da última entrega concluída (ou da loja, se ainda não houver), sem alterar o repasse.</p>
+                    <p className="mt-2">O planejamento usa as coordenadas originais do iFood, mesmo quando a localização foi corrigida. As distâncias partem da última entrega concluída (ou da loja) e não alteram o repasse.</p>
                     {routeDistanceError && <p className="text-red-700">{routeDistanceError}</p>}
                     {routePlanError && <p className="text-red-700">{routePlanError}</p>}
                     {routePlan && !planValid && <p className="text-amber-700">Os pedidos ou coordenadas mudaram. Calcule novamente.</p>}
                     {planValid && <p className="font-semibold text-blue-800">Ordem sugerida: {orderedRouteOrders.map(order => `#${order.display_id || order.id.slice(0, 8)}`).join(' → ')}</p>}
-                  </div>
+                  </details>
                 )}
                 {ordersWithoutCoordinates > 0 && (
                   <p className="mt-1 text-center text-xs text-red-600">
@@ -640,7 +624,13 @@ export default function DriverPage() {
           </div>
         </div>
       )}
-      <NavigationAppPicker value={navigationApp} onChange={selectNavigationApp} />
+      <NavigationAppPicker
+        value={navigationApp}
+        onChange={selectNavigationApp}
+        returnToStoreUrl={navigationApp === 'waze'
+          ? buildWazeDestinationUrl(`${STORE_COORDINATES[1]},${STORE_COORDINATES[0]}`)
+          : buildGoogleMapsRouteBatches([STORE_RETURN_ADDRESS]).batches[0].url}
+      />
       <IfoodChatWidget variant="floating" autoShow />
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">
         {tabs.map(t => (
