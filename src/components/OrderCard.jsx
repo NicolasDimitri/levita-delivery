@@ -195,23 +195,23 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
   return (
     <article className="space-y-2 rounded-2xl border border-[#e4e1dc] bg-white p-3.5 text-[#1a1b20] shadow-sm">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-2">
           <p className="break-words text-base font-bold leading-tight">{order.display_id ? `#${order.display_id} · ` : ''}{order.customer_name}</p>
+          <DirectionBadge order={order} routeGroup={routeGroup} />
+          <p className="break-words text-sm text-[#68696e]">
+            {order.manual_navigation_address || order.route_label || [order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ') || 'Endereço não informado'}
+          </p>
+          {order.driver_id && ['recebido', 'em_preparo', 'pronto', 'em_rota'].includes(order.status) && (
+            <p className="break-words text-sm text-gray-500">
+              Entregador: <span className="font-medium text-gray-700">{driverName || 'Indisponível'}</span>
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span className="whitespace-nowrap"><Badge color={order.status === 'recebido' ? 'blue' : order.status === 'em_rota' ? 'teal' : status.color}>{order.status === 'recebido' ? 'Novo' : status.label}</Badge></span>
           {!['entregue', 'cancelado'].includes(order.status) && <CallCustomer order={order} />}
         </div>
       </div>
-      <DirectionBadge order={order} routeGroup={routeGroup} />
-      <p className="break-words text-sm text-[#68696e]">
-        {order.manual_navigation_address || order.route_label || [order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ') || 'Endereço não informado'}
-      </p>
-      {order.driver_id && ['recebido', 'em_preparo', 'pronto', 'em_rota'].includes(order.status) && (
-        <p className="break-words text-sm text-gray-500">
-          Entregador: <span className="font-medium text-gray-700">{driverName || 'Indisponível'}</span>
-        </p>
-      )}
       {['recebido', 'em_preparo'].includes(order.status) && (
         <p className="text-sm">{itemCount} {itemCount === 1 ? 'item' : 'itens'} · R$ {fmtBRL(order.total_value)}
           {order.status === 'recebido' && <> · <span className={order.payment_category === 'online' ? 'font-semibold text-green-700' : 'font-semibold'}>{order.payment_category}</span></>}
