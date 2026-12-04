@@ -105,7 +105,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
               Código salvo
             </span>
           )}
-          <CallCustomer order={order} showLocalizer={false} variant="icon" />
+          <CallCustomer order={order} />
         </div>
       </div>
 

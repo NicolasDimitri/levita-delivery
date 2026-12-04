@@ -198,7 +198,10 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         <div className="min-w-0">
           <p className="break-words text-base font-bold leading-tight">{order.display_id ? `#${order.display_id} · ` : ''}{order.customer_name}</p>
         </div>
-        <span className="shrink-0 whitespace-nowrap"><Badge color={order.status === 'recebido' ? 'blue' : order.status === 'em_rota' ? 'teal' : status.color}>{order.status === 'recebido' ? 'Novo' : status.label}</Badge></span>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="whitespace-nowrap"><Badge color={order.status === 'recebido' ? 'blue' : order.status === 'em_rota' ? 'teal' : status.color}>{order.status === 'recebido' ? 'Novo' : status.label}</Badge></span>
+          {!['entregue', 'cancelado'].includes(order.status) && <CallCustomer order={order} />}
+        </div>
       </div>
       <DirectionBadge order={order} routeGroup={routeGroup} />
       <p className="break-words text-sm text-[#68696e]">
@@ -263,7 +266,6 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         </Button>
       )}
       {order.status === 'pronto' && !order.driver_id && <p className="text-sm text-amber-700">Aguardando entregador</p>}
-      {order.status === 'pronto' && <CallCustomer order={order} />}
       {order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at) && (
         <div className="space-y-2">
           <p className="text-xs text-amber-700">
@@ -366,7 +368,6 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         </Badge>
       </div>
       <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} />
-      {!['entregue', 'cancelado', 'pronto'].includes(order.status) && <CallCustomer order={order} />}
 
       {canEditAddress && (
         <div className="space-y-2">
