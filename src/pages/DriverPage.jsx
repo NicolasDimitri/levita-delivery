@@ -6,8 +6,7 @@ import DeliveryCard from '../components/DeliveryCard';
 import ConfirmDeliveryModal from '../components/ConfirmDeliveryModal';
 import AvailableOrderCard from '../components/AvailableOrderCard';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
-import IfoodChatWidget from '../components/IfoodChatWidget';
-import NavigationAppPicker from '../components/NavigationAppPicker';
+import DriverMenu from '../components/DriverMenu';
 import NavigationIcon from '../components/NavigationIcon';
 import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
@@ -38,6 +37,8 @@ export default function DriverPage() {
   const { signOut, profile, session } = useAuth();
   const { call } = useApi();
   const [tab, setTab] = useState('ativas');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [orders, setOrders] = useState([]);
   const [availableOrders, setAvailableOrders] = useState([]);
   const [finishedOrders, setFinishedOrders] = useState([]);
@@ -364,7 +365,6 @@ export default function DriverPage() {
               <p className="text-base font-bold text-green-700">{balance === null ? '—' : `R$ ${fmtBRL(balance)}`}</p>
               {balanceError && <p className="max-w-32 text-xs text-red-600">{balanceError}</p>}
             </div>
-            <button onClick={signOut} className="text-xs text-gray-400 hover:text-gray-700">Sair</button>
           </div>
         </div>
 
@@ -412,11 +412,6 @@ export default function DriverPage() {
                   <details className="rounded-xl border border-blue-100 bg-white p-3 text-xs">
                     <summary className="cursor-pointer font-semibold text-blue-800">Planejamento da rota</summary>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <button type="button" onClick={recalculateRouteDistances}
-                        disabled={recalculatingDistances || ordersWithoutIfoodCoordinates > 0}
-                        className="rounded-lg bg-green-700 px-3 py-2 font-semibold text-white disabled:opacity-50">
-                        {recalculatingDistances ? 'Recalculando...' : 'Recalcular distâncias'}
-                      </button>
                       {routeOrders.length > 1 && (
                         <button type="button" onClick={planRoute}
                           disabled={routePlanning || ordersWithoutIfoodCoordinates > 0}
@@ -426,7 +421,6 @@ export default function DriverPage() {
                       )}
                     </div>
                     <p className="mt-2">O planejamento usa as coordenadas originais do iFood, mesmo quando a localização foi corrigida. As distâncias partem da última entrega concluída (ou da loja) e não alteram o repasse.</p>
-                    {routeDistanceError && <p className="text-red-700">{routeDistanceError}</p>}
                     {routePlanError && <p className="text-red-700">{routePlanError}</p>}
                     {routePlan && !planValid && <p className="text-amber-700">Os pedidos ou coordenadas mudaram. Calcule novamente.</p>}
                     {planValid && <p className="font-semibold text-blue-800">Ordem sugerida: {orderedRouteOrders.map(order => `#${order.display_id || order.id.slice(0, 8)}`).join(' → ')}</p>}
@@ -624,14 +618,21 @@ export default function DriverPage() {
           </div>
         </div>
       )}
-      <NavigationAppPicker
-        value={navigationApp}
-        onChange={selectNavigationApp}
+      <DriverMenu
+        open={menuOpen}
+        onClose={closeMenu}
+        navigationApp={navigationApp}
+        onSelectNavigationApp={selectNavigationApp}
         returnToStoreUrl={navigationApp === 'waze'
           ? buildWazeDestinationUrl(`${STORE_COORDINATES[1]},${STORE_COORDINATES[0]}`)
           : buildGoogleMapsRouteBatches([STORE_RETURN_ADDRESS]).batches[0].url}
+        onRecalculate={recalculateRouteDistances}
+        recalculating={recalculatingDistances}
+        canRecalculate={routeOrders.length > 0 && ordersWithoutIfoodCoordinates === 0}
+        distanceError={routeDistanceError}
+        distanceUpdated={Boolean(routeDistanceResult && routeDistanceResult.signature === routeDistanceSignature && !recalculatingDistances)}
+        onSignOut={signOut}
       />
-      <IfoodChatWidget variant="floating" autoShow />
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">
         {tabs.map(t => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
@@ -640,6 +641,11 @@ export default function DriverPage() {
             {t.label}
           </button>
         ))}
+        <button type="button" onClick={() => setMenuOpen(true)} aria-haspopup="dialog" aria-expanded={menuOpen}
+          className="flex flex-1 flex-col items-center gap-1 px-1 py-2 text-xs font-semibold text-slate-500">
+          <NavigationIcon name="more" />
+          Menu
+        </button>
       </nav>
     </div>
   );

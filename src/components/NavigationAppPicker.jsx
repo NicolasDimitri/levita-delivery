@@ -1,6 +1,3 @@
-import { useEffect, useRef, useState } from 'react';
-import { useFloatingDrag } from '../lib/useFloatingDrag';
-
 const apps = [
   { id: 'google-maps', label: 'Google Maps' },
   { id: 'waze', label: 'Waze' }
@@ -27,63 +24,22 @@ function NavigationIcon({ app }) {
   );
 }
 
-export default function NavigationAppPicker({ value, onChange, returnToStoreUrl }) {
-  const [open, setOpen] = useState(false);
-  const container = useRef(null);
-  const { position, pointerHandlers, consumeClick } = useFloatingDrag({ onDrag: () => setOpen(false) });
-  const spaceAbove = position.y - 64;
-  const spaceBelow = window.innerHeight - position.y - 64;
-  const openBelow = spaceBelow > spaceAbove;
-
-  useEffect(() => {
-    const dismiss = event => {
-      if (container.current && !container.current.contains(event.target)) setOpen(false);
-    };
-    const escape = event => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('pointerdown', dismiss);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('pointerdown', dismiss);
-      document.removeEventListener('keydown', escape);
-    };
-  }, []);
-
+export default function NavigationAppPicker({ value, onChange }) {
   return (
-    <div ref={container} className="fixed z-40" style={{ left: position.x, top: position.y }}>
-      {open && (
-        <div
-          className="absolute flex flex-col gap-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl"
-          style={{ [openBelow ? 'top' : 'bottom']: 64, [position.x < 160 ? 'left' : 'right']: 0, maxHeight: Math.max(0, openBelow ? spaceBelow : spaceAbove) }}
-          role="group"
-          aria-label="Aplicativo de navegação"
-        >
-          {apps.map(app => (
-            <button key={app.id} type="button" aria-pressed={value === app.id}
-              onClick={() => { onChange(app.id); setOpen(false); }}
-              className={`flex min-w-40 items-center gap-2 rounded-xl px-2 py-1 text-left text-sm font-semibold ${value === app.id ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-50'}`}>
-              <NavigationIcon app={app.id} />{app.label}
-            </button>
-          ))}
-          <a
-            href={returnToStoreUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => setOpen(false)}
-            className="flex items-center gap-2 rounded-xl border-t border-slate-200 px-2 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6" />
-            </svg>
-            Retornar à loja
-          </a>
-        </div>
-      )}
-      <button type="button" aria-label={`Aplicativo de navegação: ${apps.find(app => app.id === value)?.label}. Escolher aplicativo`}
-        aria-expanded={open} {...pointerHandlers}
-        onClick={() => { if (!consumeClick()) setOpen(current => !current); }}
-        className="flex h-14 w-14 touch-none items-center justify-center rounded-full border border-slate-200 bg-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
-        <NavigationIcon app={value} />
-      </button>
+    <div role="group" aria-label="Escolher GPS">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-semibold text-slate-900">Escolher GPS</p>
+        <span className="text-xs text-slate-500">{apps.find(app => app.id === value)?.label} selecionado</span>
+      </div>
+      <div className="mt-3 flex gap-2">
+        {apps.map(app => (
+          <button key={app.id} type="button" aria-pressed={value === app.id}
+            onClick={() => onChange(app.id)}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl border px-2 py-2 text-sm font-semibold ${value === app.id ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}>
+            <NavigationIcon app={app.id} />{app.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
