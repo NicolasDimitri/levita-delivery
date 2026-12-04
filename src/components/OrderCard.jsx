@@ -207,6 +207,11 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
       <p className="break-words text-sm text-[#68696e]">
         {order.manual_navigation_address || order.route_label || [order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ') || 'Endereço não informado'}
       </p>
+      {order.driver_id && ['recebido', 'em_preparo', 'pronto', 'em_rota'].includes(order.status) && (
+        <p className="break-words text-sm text-gray-500">
+          Entregador: <span className="font-medium text-gray-700">{driverName || 'Indisponível'}</span>
+        </p>
+      )}
       {['recebido', 'em_preparo'].includes(order.status) && (
         <p className="text-sm">{itemCount} {itemCount === 1 ? 'item' : 'itens'} · R$ {fmtBRL(order.total_value)}
           {order.status === 'recebido' && <> · <span className={order.payment_category === 'online' ? 'font-semibold text-green-700' : 'font-semibold'}>{order.payment_category}</span></>}
@@ -286,7 +291,7 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
       )}
       {order.status === 'em_rota' && (
         <>
-          <p className="text-sm text-gray-500">Em rota com {driverName || '—'}</p>
+          {!order.driver_id && <p className="text-sm text-gray-500">Em rota com —</p>}
           <Button variant="secondary" size="lg" className="!border !border-[#dedbd6] !py-3 !text-gray-800"
             onClick={() => { setShowDetails(true); setShowAddress(true); }}>Alterar endereço</Button>
         </>
@@ -441,9 +446,6 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
 
       {order.driver_id && ['recebido', 'em_preparo', 'pronto', 'em_rota'].includes(order.status) && (
         <div className="space-y-2 border-t border-gray-100 pt-3">
-          <p className="text-xs text-gray-500">
-            Entregador: <span className="font-medium text-gray-700">{driverName || 'Indisponível'}</span>
-          </p>
           <div className="flex gap-2">
             <Button
               variant="secondary"
