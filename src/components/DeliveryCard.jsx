@@ -36,18 +36,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
   const destination = getGoogleMapsDestination(order).destination;
   const copyAddress = getOrderCopyAddress(order);
   const streetAddress = [order.street, order.street_number].filter(Boolean).join(', ');
-  const locality = [
-    order.neighborhood,
-    [order.city, order.state].filter(Boolean).join(' - '),
-    order.postal_code && `CEP ${order.postal_code}`
-  ].filter(Boolean).join(', ');
-  const addressLines = [
-    streetAddress,
-    locality,
-    order.complement && `Complemento: ${order.complement}`,
-    order.reference && `Referência: ${order.reference}`
-  ].filter(Boolean);
-  const fullAddress = addressLines.join('\n');
+  const shortAddress = [streetAddress, order.neighborhood].filter(Boolean).join(' · ');
   const statusLabel = order.status === 'em_rota'
     ? 'Em rota'
     : order.status === 'recebido'
@@ -95,7 +84,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
           {order.display_id && <p className="mb-2 text-xs text-slate-500">Pedido #{order.display_id}</p>}
           <p className="text-base font-bold text-slate-900">{order.customer_name}</p>
           <p className="whitespace-pre-line text-sm text-gray-600">
-            {order.route_label || fullAddress || 'Endereço não informado'}
+            {order.route_label || shortAddress || 'Endereço não informado'}
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
@@ -126,7 +115,6 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
         <PaymentBadge category={order.payment_category} value={pendingValue} />
       </div>
       <div className="mb-3">
-        <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} className="mt-2" />
         {hasCashChangeFor && (
           <div className="mt-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-center text-sm text-blue-900">
             <p>Cliente vai entregar: <strong>R$ {formatCurrency(cashChangeFor)}</strong></p>
@@ -137,13 +125,21 @@ export default function DeliveryCard({ order, navigationApp, onChanged }) {
         )}
       </div>
 
-      <ul className="mb-3 flex flex-wrap gap-x-1 text-sm text-gray-600">
-        {order.order_items?.map((item, index) => (
-          <li key={item.id}>
-            {index > 0 && '· '}{item.quantity}x {item.name}
-          </li>
-        ))}
-      </ul>
+      <details className="mb-3 text-sm text-gray-600">
+        <summary className="cursor-pointer font-semibold text-slate-700">Ver mais detalhes</summary>
+        <div className="mt-2 space-y-1">
+          {order.route_label && shortAddress && <p>{shortAddress}</p>}
+          {(order.city || order.state || order.postal_code) && <p>{[order.city, order.state, order.postal_code && `CEP ${order.postal_code}`].filter(Boolean).join(' · ')}</p>}
+          {order.complement && <p>Complemento: {order.complement}</p>}
+          {order.reference && <p>Referência: {order.reference}</p>}
+          <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} className="mt-2" />
+          {order.order_items?.length > 0 && (
+            <ul className="space-y-0.5">
+              {order.order_items.map((item) => <li key={item.id}>{item.quantity}x {item.name}</li>)}
+            </ul>
+          )}
+        </div>
+      </details>
 
       <div className="mb-3 grid grid-cols-2 gap-2">
         <CallCustomer order={order} showLocalizer={false} />
