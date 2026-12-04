@@ -188,7 +188,7 @@ Se `migration_order_service_fee.sql` já tiver sido executada no banco, execute 
 
 **Estoque:** acesse **Estoque** no painel de pedidos para cadastrar locais e itens, consultar saldos e registrar aumentos ou diminuições com justificativa. Escolha um único local compartilhado para itens usados pelas três lojas. O saldo mostrado pertence ao local selecionado; o cadastro do item não cria estoque automaticamente.
 
-Antes de usar a tela em cada ambiente, execute `supabase/migration_inventory.sql` uma vez no banco Supabase com o schema existente. A migração foi executada em desenvolvimento, mas **ainda precisa ser executada em produção** antes da publicação. Para um banco novo, rode também essa migração após o schema principal.
+Antes de usar a tela em cada ambiente, execute `supabase/migration_inventory.sql` uma vez no banco Supabase com o schema existente. A migração foi executada em desenvolvimento e produção. Para um banco novo, rode também essa migração após o schema principal.
 
 Cadastre locais em `inventory_locations` (por exemplo, cozinha central e cada loja), itens em `inventory_items` e fichas técnicas em `inventory_recipes` e `inventory_recipe_ingredients`. Cada item tem uma unidade fixa: gramas (`g`), mililitros (`ml`) ou unidades (`un`), com até três casas decimais. Cadastre cru e preparado como itens distintos: 1 kg de carne crua são 1.000 g e 700 g de carne cozida são outro item. A ficha técnica guarda as quantidades e o rendimento **esperados**, não uma conversão automática.
 
