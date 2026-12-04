@@ -29,9 +29,14 @@ export default function AdminPage() {
   const { signOut, profile } = useAuth();
   const { call } = useApi();
   const [tab, setTab] = useState('ativos');
+  const [mobileStatus, setMobileStatus] = useState('todos');
   const [orders, setOrders] = useState([]);
+  const [todaySummary, setTodaySummary] = useState(null);
+  const [summaryError, setSummaryError] = useState('');
   const [finalOrders, setFinalOrders] = useState([]);
   const [drivers, setDrivers] = useState([]);
+  const [driversLoaded, setDriversLoaded] = useState(false);
+  const [driversError, setDriversError] = useState('');
   const [driverBalances, setDriverBalances] = useState({});
   const [driverAdjustments, setDriverAdjustments] = useState([]);
   const [pendingEarnings, setPendingEarnings] = useState([]);
@@ -51,6 +56,7 @@ export default function AdminPage() {
   const [ordersError, setOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const balanceRequest = useRef(0);
+  const summaryRequest = useRef(0);
 
   const loadOrders = useCallback(async () => {
     const { data, error } = await supabase
@@ -75,9 +81,51 @@ export default function AdminPage() {
     setFinalOrders(data || []);
   }, []);
 
+  const loadTodaySummary = useCallback(async () => {
+    const requestId = ++summaryRequest.current;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    let count = 0;
+    let total = 0;
+    let offset = 0;
+    const pageSize = 1000;
+    while (true) {
+      const { data, error } = await supabase.from('orders')
+        .select('id, total_value')
+        .gte('created_at', start.toISOString())
+        .lt('created_at', end.toISOString())
+        .neq('status', 'cancelado')
+        .order('id')
+        .range(offset, offset + pageSize - 1);
+      if (requestId !== summaryRequest.current) return;
+      if (error) {
+        console.error('Não foi possível carregar o resumo de pedidos de hoje', error);
+        setSummaryError('Não foi possível atualizar o resumo de hoje.');
+        setTodaySummary(null);
+        return;
+      }
+      count += data.length;
+      total += data.reduce((sum, order) => sum + Number(order.total_value), 0);
+      if (data.length < pageSize) break;
+      offset += pageSize;
+    }
+    setSummaryError('');
+    setTodaySummary({ count, total });
+  }, []);
+
   const loadDrivers = useCallback(async () => {
-    const { data } = await supabase.from('profiles').select('*').eq('role', 'driver');
+    const { data, error } = await supabase.from('profiles').select('*').eq('role', 'driver');
+    if (error) {
+      console.error('Não foi possível carregar os entregadores', error);
+      setDriversError('Não foi possível carregar os entregadores.');
+      setDriversLoaded(false);
+      return;
+    }
+    setDriversError('');
     setDrivers(data || []);
+    setDriversLoaded(true);
   }, []);
 
   const loadDriverBalances = useCallback(async () => {
@@ -110,9 +158,13 @@ export default function AdminPage() {
     setPendingEarnings((hist || []).filter(row => row.valor_entrega === null));
   }, [drivers]);
 
-  useEffect(() => { loadOrders(); loadDrivers(); }, [loadOrders, loadDrivers]);
+  useEffect(() => { loadOrders(); loadDrivers(); loadTodaySummary(); }, [loadOrders, loadDrivers, loadTodaySummary]);
+  useEffect(() => {
+    const intervalId = window.setInterval(loadTodaySummary, 60000);
+    return () => window.clearInterval(intervalId);
+  }, [loadTodaySummary]);
   useEffect(() => { if (tab === 'finalizados') loadFinalOrders(); }, [tab, loadFinalOrders]);
-  useEffect(() => { if (tab === 'entregadores') loadDriverBalances(); }, [tab, loadDriverBalances]);
+  useEffect(() => { loadDriverBalances(); }, [loadDriverBalances]);
 
   const hasPendingDispatch = orders.some(order =>
     order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
@@ -128,16 +180,17 @@ export default function AdminPage() {
     const ch = supabase.channel('admin-orders')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
         loadOrders();
+        loadTodaySummary();
         if (tab === 'finalizados') loadFinalOrders();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, () => {
-        if (tab === 'entregadores') loadDriverBalances();
+        loadDriverBalances();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, () => {
-        if (tab === 'entregadores') loadDriverBalances();
+        loadDriverBalances();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'withdrawals' }, () => {
-        if (tab === 'entregadores') loadDriverBalances();
+        loadDriverBalances();
       })
       .subscribe((status, error) => {
         const connected = status === 'SUBSCRIBED';
@@ -153,7 +206,7 @@ export default function AdminPage() {
       setRealtimeConnected(false);
       supabase.removeChannel(ch);
     };
-  }, [loadOrders, loadFinalOrders, loadDriverBalances, tab]);
+  }, [loadOrders, loadFinalOrders, loadDriverBalances, loadTodaySummary, tab]);
 
   async function registerWithdrawal(driver) {
     const balance = driverBalances[driver.id] || 0;
@@ -250,32 +303,66 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-10">
-      {/* cabeçalho */}
-      <div className="sticky top-0 z-10 border-b border-gray-200 bg-white shadow-sm">
-        <div className="mx-auto max-w-7xl px-4 pt-3 pb-0">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#f5f6f8] pb-24 lg:pb-10 lg:pl-56">
+      <aside className="fixed inset-y-0 left-0 hidden w-56 flex-col bg-slate-900 p-5 text-white lg:flex">
+        <p className="mb-10 text-xl font-bold tracking-tight">Levita <span className="text-red-400">Delivery</span></p>
+        <nav className="space-y-2" aria-label="Navegação principal">
+          <button type="button" onClick={() => setTab('ativos')} className="w-full rounded-xl bg-white/10 px-4 py-3 text-left text-sm font-semibold">Pedidos</button>
+          <Link to="/estoque" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Estoque</Link>
+          <button type="button" onClick={() => setTab('entregadores')} className="w-full rounded-xl px-4 py-3 text-left text-sm text-slate-300 hover:bg-white/10">Entregadores</button>
+          <Link to="/financeiro" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Financeiro</Link>
+          <Link to="/homologacao-ifood" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Gestão da loja</Link>
+        </nav>
+        <button type="button" onClick={signOut} className="mt-auto rounded-xl px-4 py-3 text-left text-sm text-slate-300 hover:bg-white/10">Sair</button>
+      </aside>
+      <div className="border-b border-gray-200 bg-white">
+        <div className="mx-auto max-w-[1600px] px-4 pt-5 sm:px-6 lg:px-8">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="font-bold text-gray-800">Pedidos</p>
-              <p className="text-xs text-gray-400">Olá, {profile?.name}</p>
+              <p className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Pedidos</p>
+              <p className="mt-1 text-xs text-gray-500">{new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
             </div>
             <div className="flex items-center gap-3">
               <StoreStatusToggle />
-              <Link to="/estoque" className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">Estoque</Link>
               <IfoodChatWidget />
-              <Link to="/financeiro" className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">Financeiro</Link>
-              <Link to="/homologacao-ifood" className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-medium text-orange-800 hover:bg-orange-100">Gestão da loja</Link>
-              <Button variant="ghost" onClick={signOut}>Sair</Button>
+              <Button variant="ghost" className="lg:hidden" onClick={signOut}>Sair</Button>
             </div>
           </div>
-          <TabBar tabs={TABS} active={tab} onChange={setTab} />
         </div>
       </div>
 
-      <div className="mx-auto max-w-7xl px-4 pt-5">
+      <div className="mx-auto max-w-[1600px] px-4 pt-5 sm:px-6 lg:px-8">
+        <div className="mb-5 hidden grid-cols-4 gap-4 lg:grid">
+          {[
+            { label: 'Pedidos hoje', value: todaySummary ? todaySummary.count : '—' },
+            { label: 'Ticket médio', value: todaySummary ? `R$ ${fmtBRL(todaySummary.count ? todaySummary.total / todaySummary.count : 0)}` : '—' },
+            { label: 'Valor em vendas', value: todaySummary ? `R$ ${fmtBRL(todaySummary.total)}` : '—' },
+            { label: 'Repasses a pagar', value: !driversLoaded || balanceError || drivers.some(driver => driverBalances[driver.id] === undefined) ? '—' : `R$ ${fmtBRL(drivers.reduce((sum, driver) => sum + Math.max(0, driverBalances[driver.id]), 0))}` }
+          ].map(metric => (
+            <div key={metric.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-sm font-medium text-slate-500">{metric.label}</p>
+              <p className="mt-1 text-2xl font-bold text-slate-900">{metric.value}</p>
+            </div>
+          ))}
+        </div>
+        <p className="mb-2 hidden text-xs text-slate-500 lg:block">Pedidos e vendas de hoje, exceto cancelados. Repasses correspondem aos saldos positivos dos entregadores.</p>
+        {summaryError && <p role="alert" className="mb-3 text-sm text-red-600">{summaryError}</p>}
+        {driversError && <p role="alert" className="mb-3 text-sm text-red-600">{driversError}</p>}
+        {balanceError && tab !== 'entregadores' && <p role="alert" className="mb-3 text-sm text-red-600">{balanceError}</p>}
+        {pendingEarnings.length > 0 && tab !== 'entregadores' && <p className="mb-3 text-sm text-amber-700">Repasses pendentes de cálculo não estão incluídos no saldo.</p>}
+        <div className="mb-5"><TabBar tabs={TABS} active={tab} onChange={setTab} /></div>
         {/* ativos */}
         {tab === 'ativos' && (
           <>
+            <div className="mb-4 flex gap-2 overflow-x-auto pb-2 lg:hidden" aria-label="Filtrar pedidos por status">
+              {[{ status: 'todos', title: 'Todos' }, ...ACTIVE_COLUMNS].map(col => (
+                <button key={col.status} type="button" aria-pressed={mobileStatus === col.status}
+                  onClick={() => setMobileStatus(col.status)}
+                  className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold ${mobileStatus === col.status ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>
+                  {col.title} <span className="opacity-70">{col.status === 'todos' ? orders.length : ordersForActiveColumn(orders, col.status).length}</span>
+                </button>
+              ))}
+            </div>
             {!realtimeConnected && (
               <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
                 Atualização em tempo real indisponível; os pedidos serão sincronizados automaticamente a cada 10 segundos.
@@ -286,12 +373,12 @@ export default function AdminPage() {
             )}
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
-              : <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              : <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
                 {ACTIVE_COLUMNS.map(col => {
                   const colOrders = ordersForActiveColumn(orders, col.status);
                   return (
-                    <div key={col.status} className="rounded-2xl bg-gray-100 p-3">
-                      <p className="mb-3 px-1 text-xs font-bold uppercase tracking-wide text-gray-500">
+                    <div key={col.status} className={`${mobileStatus !== 'todos' && mobileStatus !== col.status ? 'hidden lg:block' : ''} rounded-2xl bg-slate-100/80 p-3`}>
+                      <p className="mb-3 px-1 text-xs font-bold uppercase tracking-wide text-slate-600">
                         {col.title} <span className="text-gray-400">({colOrders.length})</span>
                       </p>
                       {colOrders.length === 0
@@ -404,6 +491,13 @@ export default function AdminPage() {
           </div>
         )}
       </div>
+      <nav className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t border-slate-200 bg-white px-2 pb-[env(safe-area-inset-bottom)] shadow-lg lg:hidden" aria-label="Navegação principal">
+        <button type="button" onClick={() => setTab('ativos')} className={`px-3 py-4 text-xs font-semibold ${tab !== 'entregadores' ? 'text-brand-600' : 'text-slate-500'}`}>Pedidos</button>
+        <Link to="/estoque" className="px-2 py-4 text-xs font-semibold text-slate-500">Estoque</Link>
+        <button type="button" onClick={() => setTab('entregadores')} className={`px-3 py-4 text-xs font-semibold ${tab === 'entregadores' ? 'text-brand-600' : 'text-slate-500'}`}>Entregadores</button>
+        <Link to="/financeiro" className="px-3 py-4 text-xs font-semibold text-slate-500">Financeiro</Link>
+        <Link to="/homologacao-ifood" className="px-2 py-4 text-xs font-semibold text-slate-500">Gestão</Link>
+      </nav>
       <Sheet open={Boolean(adjustmentDriver)} onClose={() => { if (!adjustmentSaving) setAdjustmentDriver(null); }}
         title={`Ajustar saldo${adjustmentDriver ? ` — ${adjustmentDriver.name}` : ''}`}>
         <form onSubmit={saveAdjustment} className="space-y-4">

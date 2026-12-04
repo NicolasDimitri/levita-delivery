@@ -173,15 +173,14 @@ export default function OrderCard({ order, drivers, onChanged }) {
   const loading = (k) => loadingKey === k;
 
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm space-y-3">
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       {/* cabeçalho */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate font-semibold text-sm text-gray-800">{order.customer_name}</p>
+          <p className="truncate text-sm font-bold text-gray-800">{order.display_id ? `#${order.display_id} · ` : ''}{order.customer_name}</p>
           <p className="truncate text-xs text-gray-400">
             {[order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ')}
           </p>
-          {order.display_id && <p className="text-xs text-gray-300">#{order.display_id}</p>}
         </div>
         <Badge color={status.color}>{status.label}</Badge>
       </div>
