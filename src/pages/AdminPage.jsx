@@ -516,7 +516,7 @@ export default function AdminPage() {
         <button type="button" aria-expanded={showMore} onClick={() => setShowMore(value => !value)} className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-[#68696e]"><NavigationIcon name="more" />Mais</button>
       </nav>
       <div className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-[40%] z-30 w-1/5 lg:bottom-auto lg:left-4 lg:top-[11rem] lg:w-48">
-        <IfoodChatWidget variant="navigation" />
+        <IfoodChatWidget variant="navigation" autoShow />
       </div>
       <Sheet open={Boolean(adjustmentDriver)} onClose={() => { if (!adjustmentSaving) setAdjustmentDriver(null); }}
         title={`Ajustar saldo${adjustmentDriver ? ` — ${adjustmentDriver.name}` : ''}`}>
