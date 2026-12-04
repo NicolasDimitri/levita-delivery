@@ -1,7 +1,6 @@
 // src/components/DeliveryCard.jsx
 import { useEffect, useState } from 'react';
 import PaymentBadge from './PaymentBadge';
-import ConfirmDeliveryModal from './ConfirmDeliveryModal';
 import CountdownTimer from './CountdownTimer';
 import { buildWazeDestinationUrl, getGoogleMapsDestination, getOrderCopyAddress } from '../../lib/deliveryAddress';
 import { useApi } from '../lib/useApi';
@@ -9,9 +8,8 @@ import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
 
-export default function DeliveryCard({ order, navigationApp, onChanged, currentDistanceKm }) {
+export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, currentDistanceKm }) {
   const [copied, setCopied] = useState(false);
-  const [showModal, setShowModal] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
   const { call } = useApi();
 
@@ -107,6 +105,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
               Código salvo
             </span>
           )}
+          <CallCustomer order={order} showLocalizer={false} variant="icon" />
         </div>
       </div>
 
@@ -145,16 +144,6 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
         </div>
       </details>
 
-      <div className="mb-3 grid grid-cols-2 gap-2">
-        <CallCustomer order={order} showLocalizer={false} />
-        {order.status === 'em_rota' && (
-          <button onClick={handleCopyAddress} disabled={!copyAddress}
-            className="rounded-lg border border-gray-300 px-2 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">
-            {copied ? 'Endereço copiado!' : copyAddress ? 'Copiar endereço' : 'Endereço indisponível'}
-          </button>
-        )}
-      </div>
-
       {order.status === 'em_rota' && (
         <div className="space-y-2">
           {navigationApp === 'waze' && (
@@ -179,23 +168,17 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
                   </button>
                 )
           )}
-          <button onClick={() => setShowModal(true)}
-            className="w-full rounded-lg bg-brand-500 py-3 text-sm font-semibold text-white hover:bg-brand-600">
-            Confirmar entrega{order.display_id ? ` · Pedido #${order.display_id}` : ''}
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={handleCopyAddress} disabled={!copyAddress}
+              className="rounded-lg border border-gray-300 px-2 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">
+              {copied ? 'Endereço copiado!' : copyAddress ? 'Copiar endereço' : 'Endereço indisponível'}
+            </button>
+            <button type="button" onClick={() => onConfirmDelivery(order, hasStoredCode)}
+              className="rounded-lg bg-brand-500 px-2 py-3 text-sm font-semibold text-white hover:bg-brand-600">
+              Confirmar entrega
+            </button>
+          </div>
         </div>
-      )}
-
-      {showModal && (
-        <ConfirmDeliveryModal
-          order={order}
-          hasStoredCode={hasStoredCode}
-          onClose={() => setShowModal(false)}
-          onConfirmed={() => {
-            setShowModal(false);
-            onChanged?.();
-          }}
-        />
       )}
     </div>
   );

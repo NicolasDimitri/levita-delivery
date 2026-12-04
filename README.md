@@ -77,6 +77,8 @@ No painel de pedidos do administrador, clique em **Chat iFood** para exibir o wi
 
 **Ligação para o cliente:** nos pedidos ativos, o administrador e o entregador vinculado podem abrir o discador com o telefone informado pelo iFood. Quando houver localizador, o link inclui uma espera antes do código: confirme seu envio no discador quando o iFood solicitar. O suporte depende do celular e do aplicativo de ligação; caso precise digitar o código, ele está disponível nos detalhes do pedido para o administrador. O telefone pode não estar disponível e o localizador expira. O iFood também deixa de fornecer o telefone três horas após a previsão de entrega. Nesses casos, use o chat. Pedidos disponíveis para aceite não exibem o contato antes de serem atribuídos.
 
+Na tela do entregador, o ícone de telefone fica no cartão do pedido. A confirmação de entrega mostra uma mensagem após a validação do código; antes de despachar, um aviso lembra o troco ou a maquininha quando houver pagamentos pendentes nos pedidos ativos.
+
 ### 2.4 Pegar um token de acesso (app Centralizado usa client_credentials)
 
 ⚠️ Correção importante: o fluxo de `userCode` (autorização manual por loja) é exclusivo de apps **Distribuído**. Como nosso app é **Centralizado**, ele não suporta esse grant type — só `client_credentials`. Não tente usar `/oauth/userCode` com esse client_id, vai dar erro "Grant type not authorized for client".

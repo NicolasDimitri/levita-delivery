@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import DeliveryCard from '../components/DeliveryCard';
+import ConfirmDeliveryModal from '../components/ConfirmDeliveryModal';
 import AvailableOrderCard from '../components/AvailableOrderCard';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import IfoodChatWidget from '../components/IfoodChatWidget';
@@ -13,6 +14,7 @@ import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
 import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
+import { getDispatchPaymentWarnings } from '../lib/dispatchPaymentWarnings';
 import {
   buildGoogleMapsRouteBatches,
   buildWazeDestinationUrl,
@@ -51,6 +53,8 @@ export default function DriverPage() {
   const [balanceError, setBalanceError] = useState('');
   const [dispatching, setDispatching] = useState(false);
   const [dispatchMessage, setDispatchMessage] = useState('');
+  const [confirmingDelivery, setConfirmingDelivery] = useState(null);
+  const [showDispatchWarning, setShowDispatchWarning] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [navigationApp, setNavigationApp] = useState(getPreferredNavigationApp);
   const [routePlan, setRoutePlan] = useState(null);
@@ -236,6 +240,7 @@ export default function DriverPage() {
     order.status === 'pronto' && !order.ifood_dispatched_at && !order.ifood_dispatching_at
   );
   const ordersWaitingForReady = orders.filter((order) => ['recebido', 'em_preparo'].includes(order.status));
+  const paymentWarnings = getDispatchPaymentWarnings(orders);
   const routeStops = orderedRouteOrders.map((order) => ({
     order,
     ...getGoogleMapsDestination(order)
@@ -333,6 +338,14 @@ export default function DriverPage() {
       setDispatchMessage(error.message);
     } finally {
       setDispatching(false);
+    }
+  }
+
+  function requestDispatch() {
+    if (paymentWarnings.cash.length || paymentWarnings.card.length) {
+      setShowDispatchWarning(true);
+    } else {
+      dispatchReadyOrders();
     }
   }
 
@@ -469,7 +482,7 @@ export default function DriverPage() {
                   order={o}
                   navigationApp={navigationApp}
                   currentDistanceKm={currentRouteDistances[o.id]}
-                  onChanged={loadOrders}
+                  onConfirmDelivery={(order, hasStoredCode) => setConfirmingDelivery({ order, hasStoredCode })}
                 />
               ))}
             </div>
@@ -567,7 +580,7 @@ export default function DriverPage() {
             {readyOrdersToDispatch.length > 0 && (
               <button
                 type="button"
-                onClick={dispatchReadyOrders}
+                onClick={requestDispatch}
                 disabled={dispatching}
                 className="w-full rounded-lg bg-purple-600 py-3 text-sm font-semibold text-white hover:bg-purple-700 disabled:opacity-60"
               >
@@ -602,6 +615,28 @@ export default function DriverPage() {
                     </button>
                   )
             )}
+          </div>
+        </div>
+      )}
+      {confirmingDelivery && (
+        <ConfirmDeliveryModal
+          order={confirmingDelivery.order}
+          hasStoredCode={confirmingDelivery.hasStoredCode}
+          onClose={() => setConfirmingDelivery(null)}
+          onConfirmed={loadOrders}
+        />
+      )}
+      {showDispatchWarning && (
+        <div role="dialog" aria-modal="true" aria-labelledby="dispatch-warning-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-lg">
+            <h2 id="dispatch-warning-title" className="text-lg font-semibold">Antes de despachar</h2>
+            <p className="mt-2 text-sm text-gray-600">Há pagamentos na entrega entre seus pedidos:</p>
+            {paymentWarnings.cash.length > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pegue o troco para pagamento em dinheiro: {paymentWarnings.cash.join(', ')}.</p>}
+            {paymentWarnings.card.length > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pegue a maquininha para pagamento com cartão: {paymentWarnings.card.join(', ')}.</p>}
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => setShowDispatchWarning(false)} className="flex-1 rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-600">Cancelar</button>
+              <button type="button" onClick={() => { setShowDispatchWarning(false); dispatchReadyOrders(); }} disabled={dispatching || readyOrdersToDispatch.length === 0} className="flex-1 rounded-lg bg-brand-500 py-2 text-sm font-semibold text-white disabled:opacity-60">Despachar</button>
+            </div>
           </div>
         </div>
       )}
