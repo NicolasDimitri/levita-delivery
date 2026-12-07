@@ -232,6 +232,11 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
           )}
         </div>
       )}
+      {canEditAddress && !coordinates && (
+        <p className="text-xs font-medium text-red-700">
+          Coordenadas indisponíveis; informe a localização correta em detalhes.
+        </p>
+      )}
       {cancellationPending && order.status !== 'cancelado' && (
         <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">Cancelamento solicitado; aguardando confirmação do iFood.</p>
       )}
@@ -292,8 +297,12 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
       {order.status === 'em_rota' && (
         <>
           {!order.driver_id && <p className="text-sm text-gray-500">Em rota com —</p>}
-          <Button variant="secondary" size="lg" className="!border !border-[#dedbd6] !py-3 !text-gray-800"
-            onClick={() => { setShowDetails(true); setShowAddress(true); }}>Alterar endereço</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="lg" className="!w-auto min-w-[140px] flex-1 !border !border-[#dedbd6] !py-3 !text-gray-800"
+              onClick={() => { setShowDetails(true); setShowAddress(true); }}>Alterar endereço</Button>
+            <Button variant="secondary" size="lg" className="!w-auto min-w-[140px] flex-1 !border !border-[#dedbd6] !py-3 !text-gray-800"
+              onClick={() => { setShowDetails(true); setShowCoordinates(true); }}>Alterar localização</Button>
+          </div>
         </>
       )}
       <details open={showDetails} onToggle={event => setShowDetails(event.currentTarget.open)} className="group pt-1">
@@ -377,7 +386,6 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
       {canEditAddress && (
         <div className="space-y-2">
           {order.manual_navigation_address && <p className="text-xs text-amber-700">Endereço de navegação alterado: {order.manual_navigation_address}</p>}
-          {!coordinates && <p className="text-xs text-red-700">Coordenadas indisponíveis; informe a localização correta.</p>}
           {order.route_latitude != null && <p className="text-xs text-amber-700">Localização corrigida pelo administrador.</p>}
           <Button variant="secondary" onClick={() => setShowAddress(value => !value)}>
             {showAddress ? 'Fechar endereço' : 'Alterar endereço'}
