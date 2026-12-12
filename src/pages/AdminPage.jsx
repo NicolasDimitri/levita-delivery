@@ -186,14 +186,9 @@ export default function AdminPage() {
         loadOrders();
         loadTodaySummary();
         if (tab === 'finalizados') loadFinalOrders();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, () => {
         loadDriverBalances();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, () => {
-        loadDriverBalances();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'withdrawals' }, () => {
         loadDriverBalances();
       })
       .subscribe((status, error) => {
