@@ -65,14 +65,20 @@ export default function DriverPage() {
   const [recalculatingDistances, setRecalculatingDistances] = useState(false);
   const [routeDistanceError, setRouteDistanceError] = useState('');
   const balanceRequest = useRef(0);
+  const ordersRequest = useRef(0);
+  const availableRequest = useRef(0);
+  const finishedRequest = useRef(0);
+  const userId = session.user.id;
 
   const loadOrders = useCallback(async () => {
+    const requestId = ++ordersRequest.current;
     const { data, error } = await supabase
       .from('orders')
       .select('*, order_items(*)')
-      .eq('driver_id', session.user.id)
+      .eq('driver_id', userId)
       .in('status', ['recebido', 'em_preparo', 'pronto', 'em_rota'])
       .order('assigned_at', { ascending: true });
+    if (requestId !== ordersRequest.current) return;
     if (error) {
       setOrdersError('Não foi possível carregar suas entregas. Atualize a página ou tente novamente.');
       setLoading(false);
@@ -81,13 +87,15 @@ export default function DriverPage() {
     setOrdersError('');
     setOrders(data || []);
     setLoading(false);
-  }, [session]);
+  }, [userId]);
 
   const loadAvailableOrders = useCallback(async () => {
+    const requestId = ++availableRequest.current;
     const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
       supabase.rpc('get_available_delivery_orders'),
       supabase.rpc('get_available_order_directions')
     ]);
+    if (requestId !== availableRequest.current) return;
     if (error || directionsError) {
       console.error('Não foi possível carregar os pedidos disponíveis', error || directionsError);
       setAvailableOrdersError('Não foi possível carregar os pedidos disponíveis. Atualize a página ou tente novamente.');
@@ -102,15 +110,17 @@ export default function DriverPage() {
   }, []);
 
   const loadFinishedOrders = useCallback(async () => {
-    const { data } = await supabase
+    const requestId = ++finishedRequest.current;
+    const { data, error } = await supabase
       .from('orders')
       .select('*, order_items(*)')
-      .eq('driver_id', session.user.id)
+      .eq('driver_id', userId)
       .eq('status', 'entregue')
       .order('delivered_at', { ascending: false })
       .limit(30);
+    if (requestId !== finishedRequest.current || error) return;
     setFinishedOrders(data || []);
-  }, [session]);
+  }, [userId]);
 
   const loadBalance = useCallback(async () => {
     const requestId = ++balanceRequest.current;
@@ -156,36 +166,51 @@ export default function DriverPage() {
     setWithdrawals(data || []);
   }, [session]);
 
-  useEffect(() => {
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const syncAll = useCallback(() => {
     loadOrders();
     loadAvailableOrders();
     loadBalance();
+    if (tabRef.current === 'finalizadas') loadFinishedOrders();
+    if (tabRef.current === 'saque') loadWithdrawals();
+  }, [loadOrders, loadAvailableOrders, loadBalance, loadFinishedOrders, loadWithdrawals]);
+  const syncAllRef = useRef(syncAll);
+  syncAllRef.current = syncAll;
+
+  useEffect(() => {
+    syncAllRef.current();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') syncAllRef.current();
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('online', refreshWhenVisible);
     const channel = supabase
       .channel('driver-orders')
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'orders' },
-        () => {
-          loadOrders();
-          loadAvailableOrders();
-          loadBalance();
-          if (tab === 'finalizadas') loadFinishedOrders();
-        }
+        () => syncAllRef.current()
       )
       .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'delivery_history', filter: `driver_id=eq.${session.user.id}` },
-        () => loadBalance()
+        { event: 'INSERT', schema: 'public', table: 'orders' },
+        () => { window.setTimeout(() => syncAllRef.current(), 2500); }
       )
       .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'withdrawals', filter: `driver_id=eq.${session.user.id}` },
-        () => { loadBalance(); if (tab === 'saque') loadWithdrawals(); }
+        { event: '*', schema: 'public', table: 'delivery_history', filter: `driver_id=eq.${userId}` },
+        () => syncAllRef.current()
       )
       .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'driver_balance_adjustments', filter: `driver_id=eq.${session.user.id}` },
-        () => loadBalance()
+        { event: '*', schema: 'public', table: 'withdrawals', filter: `driver_id=eq.${userId}` },
+        () => syncAllRef.current()
+      )
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'driver_balance_adjustments', filter: `driver_id=eq.${userId}` },
+        () => syncAllRef.current()
       )
       .subscribe((status, error) => {
         const connected = status === 'SUBSCRIBED';
         setRealtimeConnected(connected);
+        if (connected) syncAllRef.current();
         if (error || ['CHANNEL_ERROR', 'TIMED_OUT'].includes(status)) {
           console.error('Realtime de entregas indisponível; sincronização periódica continuará ativa', {
             status,
@@ -194,10 +219,12 @@ export default function DriverPage() {
         }
       });
     return () => {
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('online', refreshWhenVisible);
       setRealtimeConnected(false);
       supabase.removeChannel(channel);
     };
-  }, [loadOrders, loadAvailableOrders, loadBalance, loadFinishedOrders, loadWithdrawals, session, tab]);
+  }, [userId]);
 
   useEffect(() => {
     if (tab === 'finalizadas') loadFinishedOrders();
@@ -215,8 +242,8 @@ export default function DriverPage() {
   }, [tab, loadAvailableOrders]);
 
   useEffect(() => {
-    if (tab !== 'ativas' || (realtimeConnected && !hasPendingDispatch)) return undefined;
-    const intervalId = window.setInterval(loadOrders, 10000);
+    if (tab !== 'ativas') return undefined;
+    const intervalId = window.setInterval(loadOrders, realtimeConnected && !hasPendingDispatch ? 30000 : 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
 

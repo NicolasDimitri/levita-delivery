@@ -61,12 +61,18 @@ export default function AdminPage() {
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const balanceRequest = useRef(0);
   const summaryRequest = useRef(0);
+  const ordersRequest = useRef(0);
+  const finalOrdersRequest = useRef(0);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
   const loadOrders = useCallback(async () => {
+    const requestId = ++ordersRequest.current;
     const { data, error } = await supabase
       .from('orders').select('*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*))')
       .not('status', 'in', '("entregue","cancelado")')
       .order('created_at', { ascending: false });
+    if (requestId !== ordersRequest.current) return;
     if (error) {
       console.error('Não foi possível carregar os pedidos do administrador', error);
       setOrdersError('Não foi possível atualizar os pedidos. Verifique a conexão e tente novamente.');
@@ -78,10 +84,12 @@ export default function AdminPage() {
   }, []);
 
   const loadFinalOrders = useCallback(async () => {
-    const { data } = await supabase
+    const requestId = ++finalOrdersRequest.current;
+    const { data, error } = await supabase
       .from('orders').select('*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*))')
       .in('status', ['entregue', 'cancelado'])
       .order('created_at', { ascending: false }).limit(50);
+    if (requestId !== finalOrdersRequest.current || error) return;
     setFinalOrders(data || []);
   }, []);
 
@@ -174,31 +182,61 @@ export default function AdminPage() {
     order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
   );
 
+  // O Realtime pode perder eventos; mesmo conectado, reconcilia a lista periodicamente.
   useEffect(() => {
-    if (tab !== 'ativos' || (realtimeConnected && !hasPendingDispatch)) return undefined;
-    const intervalId = window.setInterval(loadOrders, 10000);
+    if (tab !== 'ativos') return undefined;
+    const intervalId = window.setInterval(loadOrders, realtimeConnected && !hasPendingDispatch ? 30000 : 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
 
+  const refreshAll = useCallback(() => {
+    loadOrders();
+    loadTodaySummary();
+    if (tabRef.current === 'finalizados') loadFinalOrders();
+  }, [loadOrders, loadTodaySummary, loadFinalOrders]);
+  const refreshAllRef = useRef(refreshAll);
+  refreshAllRef.current = refreshAll;
+  const loadDriverBalancesRef = useRef(loadDriverBalances);
+  loadDriverBalancesRef.current = loadDriverBalances;
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refreshAllRef.current();
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('online', refreshWhenVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('online', refreshWhenVisible);
+    };
+  }, []);
+
+  // A assinatura não depende de aba nem de dados carregados, evitando janelas sem eventos.
   useEffect(() => {
     const ch = supabase.channel('admin-orders')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
-        loadOrders();
-        loadTodaySummary();
-        if (tab === 'finalizados') loadFinalOrders();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, payload => {
+        refreshAllRef.current();
+        // O webhook grava os itens depois do pedido; recarrega para não exibir card sem itens.
+        if (payload.eventType === 'INSERT') {
+          window.setTimeout(() => refreshAllRef.current(), 2500);
+        }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, () => {
-        loadDriverBalances();
+        loadDriverBalancesRef.current();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, () => {
-        loadDriverBalances();
+        loadDriverBalancesRef.current();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'withdrawals' }, () => {
-        loadDriverBalances();
+        loadDriverBalancesRef.current();
       })
       .subscribe((status, error) => {
         const connected = status === 'SUBSCRIBED';
         setRealtimeConnected(connected);
+        if (connected) {
+          refreshAllRef.current();
+          loadDriverBalancesRef.current();
+        }
         if (error || ['CHANNEL_ERROR', 'TIMED_OUT'].includes(status)) {
           console.error('Realtime de pedidos do administrador indisponível; atualização periódica continuará ativa', {
             status,
@@ -210,7 +248,7 @@ export default function AdminPage() {
       setRealtimeConnected(false);
       supabase.removeChannel(ch);
     };
-  }, [loadOrders, loadFinalOrders, loadDriverBalances, loadTodaySummary, tab]);
+  }, []);
 
   async function registerWithdrawal(driver) {
     const balance = driverBalances[driver.id] || 0;
