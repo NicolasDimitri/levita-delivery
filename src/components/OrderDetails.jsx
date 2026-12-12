@@ -239,9 +239,6 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
     });
   };
   const unassignDriver = () => {
-    if (!window.confirm(
-      'Desvincular este pedido do entregador atual? O pedido ficará disponível para todos os entregadores aceitarem. Se já foi despachado ao iFood, ele não será despachado novamente.'
-    )) return;
     run('unassign', () => call('/api/ifood/assign-driver', {
       body: { orderId: order.id, driverId: null }
     }));
