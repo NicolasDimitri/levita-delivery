@@ -169,15 +169,8 @@ export default function DriverPage() {
           loadAvailableOrders();
           loadBalance();
           if (tab === 'finalizadas') loadFinishedOrders();
+          if (tab === 'saque') loadWithdrawals();
         }
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'delivery_history', filter: `driver_id=eq.${session.user.id}` },
-        () => loadBalance()
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'withdrawals', filter: `driver_id=eq.${session.user.id}` },
-        () => { loadBalance(); if (tab === 'saque') loadWithdrawals(); }
       )
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'driver_balance_adjustments', filter: `driver_id=eq.${session.user.id}` },
