@@ -4,29 +4,17 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
-test('avisa sobre coordenadas ausentes fora dos detalhes apenas em pedidos ativos', async () => {
+async function withModules(fn) {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
   process.env.VITE_SUPABASE_ANON_KEY = 'test-key';
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
   try {
-    const { default: OrderCard } = await server.ssrLoadModule('/src/components/OrderCard.jsx');
-    const order = {
-      id: 'test-order', status: 'pronto', customer_name: 'Cliente',
-      total_value: 10, payment_category: 'online', order_items: []
-    };
-    const render = value => renderToStaticMarkup(React.createElement(OrderCard, { order: value, drivers: [] }));
-    const warning = 'Coordenadas indisponíveis; informe a localização correta em detalhes.';
-    const missing = render(order);
-    assert.ok(missing.indexOf(warning) >= 0);
-    assert.ok(missing.indexOf(warning) < missing.indexOf('<details'));
-    assert.ok(!render({ ...order, latitude: -7.2, longitude: -35.8 }).includes(warning));
-    assert.ok(!render({ ...order, route_latitude: -7.2, route_longitude: -35.8 }).includes(warning));
-    assert.ok(!render({ ...order, status: 'entregue' }).includes(warning));
-    const inTransit = render({ ...order, status: 'em_rota' });
-    assert.ok(inTransit.includes('Alterar endereço'));
-    assert.ok(inTransit.includes('Alterar localização'));
+    await fn({
+      OrderCard: (await server.ssrLoadModule('/src/components/OrderCard.jsx')).default,
+      OrderDetails: (await server.ssrLoadModule('/src/components/OrderDetails.jsx')).default
+    });
   } finally {
     await server.close();
     if (previousUrl === undefined) delete process.env.VITE_SUPABASE_URL;
@@ -34,4 +22,42 @@ test('avisa sobre coordenadas ausentes fora dos detalhes apenas em pedidos ativo
     if (previousKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY;
     else process.env.VITE_SUPABASE_ANON_KEY = previousKey;
   }
+}
+
+const base = {
+  id: 'test-order', display_id: '4640', status: 'recebido', customer_name: 'Nicolas Dimitri',
+  neighborhood: 'Centro', total_value: 10, payment_category: 'online',
+  created_at: new Date().toISOString(),
+  order_items: [{ id: 'i1', quantity: 2, name: 'Pizza' }]
+};
+
+test('card compacto é clicável e mostra apenas o resumo', async () => {
+  await withModules(({ OrderCard }) => {
+    const html = renderToStaticMarkup(React.createElement(OrderCard, { order: base, drivers: [] }));
+    assert.ok(html.includes('aria-label="Abrir detalhes do pedido #4640"'));
+    assert.ok(html.includes('Nicolas D.'));
+    assert.ok(html.includes('Centro · 2 itens'));
+    assert.ok(html.includes('Aguardando entregador'));
+    assert.ok(html.includes('>Aceitar<'));
+    assert.ok(!html.includes('Cancelar pedido'));
+    assert.ok(!html.includes('Detalhes e outras ações'));
+    const ready = renderToStaticMarkup(React.createElement(OrderCard, { order: { ...base, status: 'pronto' }, drivers: [] }));
+    assert.ok(!ready.includes('>Aceitar<') && !ready.includes('>Pronto<'));
+  });
+});
+
+test('detalhes avisam coordenadas ausentes só em pedidos ativos e permitem alterar localização', async () => {
+  await withModules(({ OrderDetails }) => {
+    const render = value => renderToStaticMarkup(React.createElement(OrderDetails, { order: value, drivers: [], onClose() {} }));
+    const warning = 'Coordenadas indisponíveis; informe a localização correta em detalhes.';
+    const order = { ...base, status: 'pronto' };
+    assert.ok(render(order).includes(warning));
+    assert.ok(!render({ ...order, latitude: -7.2, longitude: -35.8 }).includes(warning));
+    assert.ok(!render({ ...order, route_latitude: -7.2, route_longitude: -35.8 }).includes(warning));
+    assert.ok(!render({ ...order, status: 'entregue' }).includes(warning));
+    const inTransit = render({ ...order, status: 'em_rota' });
+    assert.ok(inTransit.includes('Alterar endereço'));
+    assert.ok(inTransit.includes('Alterar localização'));
+    assert.ok(render(base).includes('role="dialog"'));
+  });
 });
