@@ -178,16 +178,16 @@ export default function AdminPage() {
   useEffect(() => { if (tab === 'finalizados') loadFinalOrders(); }, [tab, loadFinalOrders]);
   useEffect(() => { loadDriverBalances(); }, [loadDriverBalances]);
 
-  const hasPendingDispatch = orders.some(order =>
-    order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
-  );
-
-  // O Realtime pode perder eventos; mesmo conectado, reconcilia a lista periodicamente.
+  // O Realtime pode não entregar eventos (publicação/permissão); a lista e o contador são reconciliados a cada 5 s.
   useEffect(() => {
     if (tab !== 'ativos') return undefined;
-    const intervalId = window.setInterval(loadOrders, realtimeConnected && !hasPendingDispatch ? 30000 : 10000);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      loadOrders();
+      loadTodaySummary();
+    }, 5000);
     return () => window.clearInterval(intervalId);
-  }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
+  }, [tab, loadOrders, loadTodaySummary]);
 
   const refreshAll = useCallback(() => {
     loadOrders();
