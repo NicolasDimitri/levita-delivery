@@ -60,6 +60,7 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     assert.ok(html.includes('Nicolas D.'));
     assert.ok(html.includes('Centro · 2 itens'));
     assert.ok(html.indexOf('Direção indisponível') < html.indexOf('Centro · 2 itens'));
+    assert.match(html, /flex-row flex-wrap[^"]*">.*Direção indisponível.*Distância indisponível/);
     assert.ok(html.includes('Distância indisponível'));
     assert.ok(html.includes('Aguardando entregador'));
     assert.ok(html.includes('>Aceitar<'));
