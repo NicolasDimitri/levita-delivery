@@ -48,7 +48,7 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen }) {
           : !active && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${BADGE_TONES.neutral}`}>{status.label}</span>}
       </div>
       <div className="mt-2">
-        <DirectionBadge order={order} showMissingDistance />
+        <DirectionBadge order={order} showMissingDistance horizontal />
       </div>
       <p className="mt-1 truncate text-sm text-[#5F6368]">
         {order.neighborhood || 'Bairro não informado'} · {items} {items === 1 ? 'item' : 'itens'}
