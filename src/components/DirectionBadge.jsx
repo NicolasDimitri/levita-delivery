@@ -6,7 +6,7 @@ function formatDistance(distanceKm) {
   return `${distanceKm.toFixed(1).replace('.', ',')} km`;
 }
 
-export default function DirectionBadge({ order, currentDistanceKm }) {
+export default function DirectionBadge({ order, currentDistanceKm, showMissingDistance = false, horizontal = false }) {
   const direction = getDeliveryDirection(order);
   const approximateDistance = getStoreToOrderDistance(order);
   const hasCurrentDistance = Number.isFinite(currentDistanceKm);
@@ -23,7 +23,7 @@ export default function DirectionBadge({ order, currentDistanceKm }) {
     : 'Estimativa em linha reta desde a loja, usando coordenadas originais do iFood. Use Recalcular para atualizar pela rota.';
 
   return (
-    <div className="flex flex-col items-start gap-2">
+    <div className={`flex items-start gap-2 ${horizontal ? 'flex-row flex-wrap' : 'flex-col'}`}>
       <Badge color={direction?.color || 'gray'}>
         {direction
           ? <>Direção: {direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
@@ -36,6 +36,7 @@ export default function DirectionBadge({ order, currentDistanceKm }) {
           </Badge>
         </span>
       )}
+      {distanceKm === undefined && showMissingDistance && <Badge color="gray">Distância indisponível</Badge>}
     </div>
   );
 }

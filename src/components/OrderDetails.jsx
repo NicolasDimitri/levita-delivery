@@ -10,8 +10,9 @@ import { getOrderDestinationCoordinates, parseCoordinatePair } from '../../lib/d
 import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DriverOption from './DriverOption';
-import { useNow } from './OrderCard';
+import { useNow } from '../lib/useNow';
 import { ACTIVE_STATUSES, BADGE_TONES, getTimeBadge, paymentInfo } from '../lib/orderView';
+import { getOrderHistory } from '../lib/orderHistory';
 
 const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
@@ -55,10 +56,34 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
   const [cancellationPending, setCancellationPending] = useState(false);
   const [showProblemEditor, setShowProblemEditor] = useState(false);
   const [problemReason, setProblemReason] = useState('');
+  const [acceptances, setAcceptances] = useState([]);
+  const [historyError, setHistoryError] = useState('');
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const selectorOpen = useRef(false);
   selectorOpen.current = showDriverSelector;
+
+  useEffect(() => {
+    let active = true;
+    setAcceptances([]);
+    setHistoryError('');
+    async function loadAcceptances() {
+      const { data, error: loadError } = await supabase.from('order_driver_acceptances')
+        .select('id, driver_name, accepted_at')
+        .eq('order_id', order.id)
+        .order('accepted_at');
+      if (!active) return;
+      if (loadError) {
+        console.error('Não foi possível carregar os aceites do pedido', loadError);
+        setHistoryError('Não foi possível carregar o histórico de aceites.');
+        return;
+      }
+      setHistoryError('');
+      setAcceptances(data || []);
+    }
+    loadAcceptances();
+    return () => { active = false; };
+  }, [order.id, order.driver_id, order.assigned_at]);
 
   useEffect(() => {
     setAddressInput(order.manual_navigation_address || '');
@@ -263,14 +288,9 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
 
   const addressLine = [order.street, order.street_number].filter(Boolean).join(', ');
   const addressLine2 = [order.neighborhood, order.complement].filter(Boolean).join(' · ');
-  const receivedAt = clock(order.created_at);
+  const receivedAt = order.created_at && clock(order.created_at);
   const ifoodLocalizer = order.subtotal?.customer?.phone?.localizer;
-  const history = [
-    receivedAt && { time: receivedAt, text: 'Pedido recebido', done: true },
-    order.status === 'recebido' && { text: 'Aguardando aceite da loja', done: false },
-    order.ifood_dispatched_at && { time: clock(order.ifood_dispatched_at), text: 'Despacho solicitado ao iFood', done: true },
-    order.delivered_at && { time: clock(order.delivered_at), text: 'Entregue', done: true }
-  ].filter(Boolean);
+  const history = getOrderHistory(order, acceptances);
 
   const touchStart = (event) => { dragStart.current = event.touches[0].clientY; };
   const touchMove = (event) => {
@@ -517,11 +537,12 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                 <ol className="space-y-2 text-sm">
                   {history.map((entry, index) => (
                     <li key={index} className="flex items-start gap-2">
-                      <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${entry.done ? 'bg-[#1D4ED8]' : 'bg-[#c9c6be]'}`} />
-                      <span className={entry.done ? '' : 'text-[#5F6368]'}>{entry.time ? `${entry.time} · ` : ''}{entry.text}</span>
+                      <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${entry.done !== false ? 'bg-[#1D4ED8]' : 'bg-[#c9c6be]'}`} />
+                      <span className={entry.done !== false ? '' : 'text-[#5F6368]'}>{entry.timestamp && clock(entry.timestamp) ? `${clock(entry.timestamp)} · ` : ''}{entry.text}</span>
                     </li>
                   ))}
                 </ol>
+                {historyError && <p role="alert" className="mt-2 text-xs text-red-700">{historyError}</p>}
                 {order.status === 'entregue' && order.delivered_at && (
                   <p className="mt-2 text-xs text-gray-400">Entregue em {fmtDate(order.delivered_at)}{driverName ? ` por ${driverName}` : ''}</p>
                 )}

@@ -1,22 +1,14 @@
 // src/components/OrderCard.jsx
 // Card compacto do painel do administrador. O card inteiro abre a janela de
 // detalhes (OrderDetails); apenas as ações rápidas ficam acima do botão esticado.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useApi } from '../lib/useApi';
+import { useNow } from '../lib/useNow';
 import { ORDER_STATUS, fmtBRL } from '../lib/constants';
 import { ACTIVE_STATUSES, BADGE_TONES, countItems, getTimeBadge, paymentInfo, shortName } from '../lib/orderView';
+import DirectionBadge from './DirectionBadge';
 
 export { ORDER_STATUS };
-
-export function useNow(enabled = true) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const interval = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, [enabled]);
-  return now;
-}
 
 export default function OrderCard({ order, drivers = [], onChanged, onOpen }) {
   const { call } = useApi();
@@ -54,6 +46,9 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen }) {
         {badge
           ? <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${BADGE_TONES[badge.tone]}`}>{badge.text}</span>
           : !active && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${BADGE_TONES.neutral}`}>{status.label}</span>}
+      </div>
+      <div className="mt-2">
+        <DirectionBadge order={order} showMissingDistance />
       </div>
       <p className="mt-1 truncate text-sm text-[#5F6368]">
         {order.neighborhood || 'Bairro não informado'} · {items} {items === 1 ? 'item' : 'itens'}

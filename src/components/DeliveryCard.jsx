@@ -109,7 +109,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
         </div>
       </div>
 
-      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} />
+      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} horizontal />
 
       <div className={`mb-3 grid gap-2 ${order.status === 'em_rota' && order.delivery_date_time ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {order.status === 'em_rota' && order.delivery_date_time && (
