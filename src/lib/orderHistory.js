@@ -5,6 +5,7 @@ export function getOrderHistory(order, acceptances = []) {
       timestamp: acceptance.accepted_at,
       text: `Entrega aceita por ${acceptance.driver_name}`
     })),
+    order.ready_at && { timestamp: order.ready_at, text: 'Pedido pronto' },
     order.ifood_dispatched_at && { timestamp: order.ifood_dispatched_at, text: 'Despacho solicitado ao iFood' },
     order.delivered_at && { timestamp: order.delivered_at, text: 'Entregue' }
   ].filter(Boolean);
