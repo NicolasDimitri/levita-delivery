@@ -86,7 +86,7 @@ export default function DriverPage() {
   const loadAvailableOrders = useCallback(async () => {
     const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
       supabase.rpc('get_available_delivery_orders'),
-      supabase.rpc('get_available_order_directions')
+      supabase.rpc('get_available_order_metadata')
     ]);
     if (error || directionsError) {
       console.error('Não foi possível carregar os pedidos disponíveis', error || directionsError);

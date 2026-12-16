@@ -3,11 +3,20 @@ import { ORDER_STATUS } from '../lib/constants';
 import { Button, Badge, ErrorMsg } from '../lib/ui';
 import { supabase } from '../supabaseClient';
 import DirectionBadge from './DirectionBadge';
+import { BADGE_TONES, getTimeBadge } from '../lib/orderView';
+import { useNow } from '../lib/useNow';
 
 export default function AvailableOrderCard({ order, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
+  const now = useNow();
+  const timeBadge = order.status === 'recebido' && !order.created_at
+    ? null
+    : getTimeBadge(order, now);
+  const timeText = timeBadge && order.status === 'recebido'
+    ? timeBadge.text.replace('Aceitar', 'Aceite da loja').replace('Atrasado', 'Aceite da loja atrasado')
+    : timeBadge?.text;
 
   async function acceptOrder() {
     setAccepting(true);
@@ -35,10 +44,15 @@ export default function AvailableOrderCard({ order, onAccepted }) {
           </p>
           {order.display_id && <p className="text-xs text-gray-400">Pedido #{order.display_id}</p>}
         </div>
-        <Badge color={status.color}>{status.label}</Badge>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <Badge color={status.color}>{status.label}</Badge>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${BADGE_TONES[timeBadge?.tone || 'neutral']}`}>
+            {timeText || 'Previsão indisponível'}
+          </span>
+        </div>
       </div>
 
-      <DirectionBadge order={order} />
+      <DirectionBadge order={order} horizontal />
 
       {order.order_items?.length > 0 && (
         <details className="text-xs text-gray-600">
