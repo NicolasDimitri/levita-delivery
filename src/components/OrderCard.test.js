@@ -15,7 +15,8 @@ async function withModules(fn) {
       OrderCard: (await server.ssrLoadModule('/src/components/OrderCard.jsx')).default,
       OrderDetails: (await server.ssrLoadModule('/src/components/OrderDetails.jsx')).default,
       AvailableOrderCard: (await server.ssrLoadModule('/src/components/AvailableOrderCard.jsx')).default,
-      DeliveryCard: (await server.ssrLoadModule('/src/components/DeliveryCard.jsx')).default
+      DeliveryCard: (await server.ssrLoadModule('/src/components/DeliveryCard.jsx')).default,
+      DirectionBadge: (await server.ssrLoadModule('/src/components/DirectionBadge.jsx')).default
     });
 
   } finally {
@@ -33,6 +34,22 @@ const base = {
   created_at: new Date().toISOString(),
   order_items: [{ id: 'i1', quantity: 2, name: 'Pizza' }]
 };
+
+test('indicadores de rota são alinhados e mantêm os títulos nos próprios badges', async () => {
+  await withModules(({ DirectionBadge }) => {
+    const render = props => renderToStaticMarkup(React.createElement(DirectionBadge, props));
+    const order = { latitude: -7.224483, longitude: -35.9 };
+    const html = render({ order, horizontal: true, metrics: { distanceKm: 3.2, durationMinutes: 65 } });
+    assert.match(html, /^<div class="flex gap-2 flex-row flex-wrap items-center">/);
+    assert.match(html, /Oeste/);
+    assert.match(html, /<span title="Distância aproximada da rota padrão desde a loja\." class="inline-flex[^"]*">3,2 km<\/span>/);
+    assert.match(html, /<span title="Tempo estimado da rota mais curta desde a loja ou da última entrega concluída\." class="inline-flex[^"]*">1 h 5 min<\/span>/);
+    assert.match(render({ order, currentDistanceKm: 0 }), /^<div class="flex gap-2 flex-col items-start">.*title="Distância de rota recalculada/);
+    const missing = render({ order, horizontal: true, metrics: { distanceKm: null, durationMinutes: undefined }, showMissingDistance: true });
+    assert.match(missing, /Distância indisponível/);
+    assert.doesNotMatch(missing, /Tempo estimado| km<\/span>/);
+  });
+});
 
 test('entregador vê distância e direção lado a lado e tempo no pedido disponível', async () => {
   await withModules(({ AvailableOrderCard, DeliveryCard }) => {

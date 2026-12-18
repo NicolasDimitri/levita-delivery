@@ -36,23 +36,21 @@ export default function DirectionBadge({ order, currentDistanceKm, metrics, show
     : 'Distância aproximada da rota padrão desde a loja.';
 
   return (
-    <div className={`flex items-start gap-2 ${horizontal ? 'flex-row flex-wrap' : 'flex-col'}`}>
+    <div className={`flex gap-2 ${horizontal ? 'flex-row flex-wrap items-center' : 'flex-col items-start'}`}>
       <Badge color={direction?.color || 'gray'}>
         {direction
           ? <>{direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
           : 'Direção indisponível'}
       </Badge>
       {distanceKm !== undefined && (
-        <span title={distanceTitle}>
-          <Badge color={distanceColor}>
-            {formatDistance(distanceKm)}
-          </Badge>
-        </span>
+        <Badge color={distanceColor} title={distanceTitle}>
+          {formatDistance(distanceKm)}
+        </Badge>
       )}
       {durationMinutes !== undefined && (
-        <span title="Tempo estimado da rota mais curta desde a loja ou da última entrega concluída.">
-          <Badge color="blue">{formatDuration(durationMinutes)}</Badge>
-        </span>
+        <Badge color="blue" title="Tempo estimado da rota mais curta desde a loja ou da última entrega concluída.">
+          {formatDuration(durationMinutes)}
+        </Badge>
       )}
       {distanceKm === undefined && showMissingDistance && <Badge color="gray">Distância indisponível</Badge>}
     </div>
