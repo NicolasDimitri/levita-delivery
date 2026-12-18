@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import TestRenderer, { act } from 'react-test-renderer';
 import { createServer } from 'vite';
 
 async function withModules(fn) {
@@ -16,7 +17,9 @@ async function withModules(fn) {
       OrderDetails: (await server.ssrLoadModule('/src/components/OrderDetails.jsx')).default,
       AvailableOrderCard: (await server.ssrLoadModule('/src/components/AvailableOrderCard.jsx')).default,
       DeliveryCard: (await server.ssrLoadModule('/src/components/DeliveryCard.jsx')).default,
-      DirectionBadge: (await server.ssrLoadModule('/src/components/DirectionBadge.jsx')).default
+      DirectionBadge: (await server.ssrLoadModule('/src/components/DirectionBadge.jsx')).default,
+      DriverOption: (await server.ssrLoadModule('/src/components/DriverOption.jsx')).default,
+      supabase: (await server.ssrLoadModule('/src/supabaseClient.js')).supabase
     });
 
   } finally {
@@ -71,7 +74,104 @@ test('entregador vê distância e direção lado a lado e tempo no pedido dispon
     assert.match(render(DeliveryCard, { ...order, delivery_date_time: new Date(Date.now() - 61000).toISOString() }), /Atrasado 1:[0-5][0-9]/);
     assert.match(render(DeliveryCard, { ...order, delivery_date_time: null }), /Previsão indisponível/);
   });
+});
 
+test('atribuir entregador envia pedido autenticado e mostra erro sem fechar o seletor', async () => {
+  await withModules(async ({ OrderDetails, DriverOption, supabase }) => {
+    const previousDocument = globalThis.document;
+    const previousFetch = globalThis.fetch;
+    const originalGetSession = supabase.auth.getSession;
+    const originalFrom = supabase.from;
+    let renderer;
+    const requests = [];
+    let changed = 0;
+    try {
+      globalThis.document = {
+        body: { style: {} },
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector() { return null; }
+      };
+      supabase.auth.getSession = async () => ({ data: { session: { access_token: 'test-token' } } });
+      supabase.from = () => { throw new Error('Detalhes não devem consultar o banco ao abrir'); };
+      globalThis.fetch = async (url, options) => {
+        requests.push({ url, options });
+        return requests.length === 1
+          ? Response.json({ error: 'Limite de pedidos atingido' }, { status: 409 })
+          : Response.json({ ok: true });
+      };
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(OrderDetails, {
+          order: base, drivers: [{ id: 'driver-1', name: 'Ana' }], onClose() {}, onChanged() { changed++; }
+        }));
+      });
+      const assignButton = renderer.root.findAllByType('button')
+        .find(button => button.children.includes('Atribuir entregador'));
+      assert.ok(assignButton);
+      assert.equal(requests.length, 0);
+      await act(async () => assignButton.props.onClick());
+      await act(async () => renderer.root.findByType(DriverOption).findByType('button').props.onClick());
+      assert.equal(requests[0].url, '/api/ifood/assign-driver');
+      assert.equal(requests[0].options.method, 'POST');
+      assert.equal(requests[0].options.headers.Authorization, 'Bearer test-token');
+      assert.deepEqual(JSON.parse(requests[0].options.body), { orderId: base.id, driverId: 'driver-1' });
+      assert.match(JSON.stringify(renderer.toJSON()), /Limite de pedidos atingido/);
+      assert.equal(changed, 0);
+      await act(async () => renderer.root.findByType(DriverOption).findByType('button').props.onClick());
+      assert.equal(changed, 1);
+      assert.equal(renderer.root.findAllByType(DriverOption).length, 0);
+    } finally {
+      if (renderer) await act(async () => renderer.unmount());
+      supabase.auth.getSession = originalGetSession;
+      supabase.from = originalFrom;
+      globalThis.document = previousDocument;
+      globalThis.fetch = previousFetch;
+    }
+  });
+});
+
+test('cronômetro do entregador atualiza as cores antes do despacho e conta o atraso', async () => {
+  await withModules(async ({ DeliveryCard }) => {
+    const originalNow = Date.now;
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    let renderer;
+    let tick;
+    let now = Date.parse('2026-12-16T12:29:59Z');
+    try {
+      Date.now = () => now;
+      globalThis.setInterval = callback => { tick = callback; return 1; };
+      globalThis.clearInterval = () => {};
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(DeliveryCard, {
+          order: {
+            ...base, status: 'em_preparo',
+            subtotal: { createdAt: '2026-12-16T12:00:00Z' },
+            delivery_date_time: '2026-12-16T13:00:00Z'
+          }
+        }));
+      });
+      const output = () => JSON.stringify(renderer.toJSON());
+      assert.match(output(), /Previsão de entrega/);
+      assert.match(output(), /bg-blue-50 border-blue-200 text-blue-700/);
+      assert.match(output(), /30:01/);
+      for (const [time, color, text] of [
+        ['2026-12-16T12:30:00Z', 'bg-amber-50 border-amber-200 text-amber-700', '30:00'],
+        ['2026-12-16T12:45:00Z', 'bg-red-50 border-red-200 text-red-700', '15:00'],
+        ['2026-12-16T13:01:07Z', 'bg-red-50 border-red-200 text-red-700', 'Atrasado 1:07']
+      ]) {
+        now = Date.parse(time);
+        await act(async () => tick());
+        assert.ok(output().includes(color));
+        assert.ok(output().includes(text));
+      }
+    } finally {
+      if (renderer) await act(async () => renderer.unmount());
+      Date.now = originalNow;
+      globalThis.setInterval = originalSetInterval;
+      globalThis.clearInterval = originalClearInterval;
+    }
+  });
 });
 
 test('detalhes permitem atribuição e exibem histórico pré-carregado; finalizados têm cores distintas', async () => {
