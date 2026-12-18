@@ -28,6 +28,8 @@ const TABS = [
   { id: 'entregadores', label: 'Entregadores' },
 ];
 
+const ORDER_SELECT = '*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*)), order_driver_acceptances(id, driver_name, accepted_at, assignment_type)';
+
 export default function AdminPage() {
   const { signOut, profile } = useAuth();
   const { call } = useApi();
@@ -60,12 +62,15 @@ export default function AdminPage() {
   const [balanceError, setBalanceError] = useState('');
   const [loading, setLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
+  const [finalOrdersError, setFinalOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const routeMetricsRequests = useRef({});
   const routeMetricsRequestId = useRef(0);
   const balanceRequest = useRef(0);
   const summaryRequest = useRef(0);
+  const ordersRequest = useRef(0);
+  const finalOrdersRequest = useRef(0);
 
   const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
     const orders = (ordersToMeasure || []).filter(order => order?.id).slice(0, 6);
@@ -91,10 +96,12 @@ export default function AdminPage() {
   }, [call]);
 
   const loadOrders = useCallback(async () => {
+    const requestId = ++ordersRequest.current;
     const { data, error } = await supabase
-      .from('orders').select('*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*))')
+      .from('orders').select(ORDER_SELECT)
       .not('status', 'in', '("entregue","cancelado")')
       .order('created_at', { ascending: false });
+    if (requestId !== ordersRequest.current) return;
     if (error) {
       console.error('Não foi possível carregar os pedidos do administrador', error);
       setOrdersError('Não foi possível atualizar os pedidos. Verifique a conexão e tente novamente.');
@@ -107,10 +114,18 @@ export default function AdminPage() {
   }, [loadStoreRouteMetrics]);
 
   const loadFinalOrders = useCallback(async () => {
-    const { data } = await supabase
-      .from('orders').select('*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*))')
+    const requestId = ++finalOrdersRequest.current;
+    const { data, error } = await supabase
+      .from('orders').select(ORDER_SELECT)
       .in('status', ['entregue', 'cancelado'])
       .order('created_at', { ascending: false }).limit(50);
+    if (requestId !== finalOrdersRequest.current) return;
+    if (error) {
+      console.error('Não foi possível carregar os pedidos finalizados', error);
+      setFinalOrdersError('Não foi possível atualizar os pedidos finalizados. Verifique a conexão e tente novamente.');
+      return;
+    }
+    setFinalOrdersError('');
     setFinalOrders(data || []);
   }, []);
 
@@ -208,6 +223,12 @@ export default function AdminPage() {
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
+
+  useEffect(() => {
+    if (tab !== 'finalizados' || realtimeConnected) return undefined;
+    const intervalId = window.setInterval(loadFinalOrders, 10000);
+    return () => window.clearInterval(intervalId);
+  }, [tab, loadFinalOrders, realtimeConnected]);
 
   useEffect(() => {
     const ch = supabase.channel('admin-orders')
@@ -434,11 +455,14 @@ export default function AdminPage() {
 
         {/* finalizados */}
         {tab === 'finalizados' && (
-          finalOrders.length === 0
+          <>
+          {finalOrdersError && <p role="alert" className="mb-3 text-sm text-red-600">{finalOrdersError}</p>}
+          {finalOrders.length === 0
             ? <EmptyState message="Nenhum pedido finalizado ainda." />
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {finalOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />)}
-              </div>
+              </div>}
+          </>
         )}
 
         {/* entregadores + saques */}

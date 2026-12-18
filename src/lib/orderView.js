@@ -12,12 +12,23 @@ export function formatClock(ms) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+export function getPredictionTone(target, start, now = Date.now()) {
+  const end = target ? new Date(target).getTime() : NaN;
+  const beginning = start ? new Date(start).getTime() : NaN;
+  if (!Number.isFinite(end)) return 'neutral';
+  const remaining = end - now;
+  if (remaining <= 0) return 'late';
+  if (!Number.isFinite(beginning) || beginning >= end) return 'neutral';
+  const fraction = remaining / (end - beginning);
+  return fraction <= 0.25 ? 'late' : fraction <= 0.5 ? 'warn' : 'neutral';
+}
+
 export function getTimeBadge(order, now = Date.now()) {
   if (!ACTIVE_STATUSES.includes(order.status)) return null;
   let target = null;
   let label = 'Previsão';
   if (order.status === 'recebido') {
-    target = new Date(order.created_at).getTime() + ACCEPT_WINDOW_MS;
+    target = order.created_at ? new Date(order.created_at).getTime() + ACCEPT_WINDOW_MS : NaN;
     label = 'Aceitar';
   } else if (order.delivery_date_time) {
     target = new Date(order.delivery_date_time).getTime();
@@ -26,7 +37,7 @@ export function getTimeBadge(order, now = Date.now()) {
   const remaining = target - now;
   if (remaining <= 0) return { tone: 'late', text: `Atrasado ${formatClock(-remaining)}` };
   return {
-    tone: label === 'Aceitar' || remaining < 2 * 60 * 1000 ? 'warn' : 'neutral',
+    tone: label === 'Aceitar' ? 'warn' : getPredictionTone(order.delivery_date_time, order.order_created_at || order.subtotal?.createdAt, now),
     text: `${label} ${formatClock(remaining)}`
   };
 }

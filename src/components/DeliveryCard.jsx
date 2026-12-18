@@ -124,10 +124,10 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
 
       <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} metrics={metrics} horizontal />
 
-      <div className={`mb-3 grid gap-2 ${order.status === 'em_rota' && order.delivery_date_time ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        {order.status === 'em_rota' && order.delivery_date_time && (
-          <CountdownTimer target={order.delivery_date_time} label="Previsão de entrega" size="lg" />
-        )}
+      <div className="mb-3 grid grid-cols-2 gap-2">
+        {order.delivery_date_time && Number.isFinite(new Date(order.delivery_date_time).getTime())
+          ? <CountdownTimer target={order.delivery_date_time} start={order.subtotal?.createdAt} label="Previsão de entrega" size="lg" />
+          : <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 text-sm text-gray-600">Previsão indisponível</p>}
         <PaymentBadge category={order.payment_category} value={pendingValue} />
       </div>
       <div className="mb-3">

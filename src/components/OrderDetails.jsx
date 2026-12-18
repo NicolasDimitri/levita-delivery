@@ -56,34 +56,10 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
   const [cancellationPending, setCancellationPending] = useState(false);
   const [showProblemEditor, setShowProblemEditor] = useState(false);
   const [problemReason, setProblemReason] = useState('');
-  const [acceptances, setAcceptances] = useState([]);
-  const [historyError, setHistoryError] = useState('');
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const selectorOpen = useRef(false);
   selectorOpen.current = showDriverSelector;
-
-  useEffect(() => {
-    let active = true;
-    setAcceptances([]);
-    setHistoryError('');
-    async function loadAcceptances() {
-      const { data, error: loadError } = await supabase.from('order_driver_acceptances')
-        .select('id, driver_name, accepted_at')
-        .eq('order_id', order.id)
-        .order('accepted_at');
-      if (!active) return;
-      if (loadError) {
-        console.error('Não foi possível carregar os aceites do pedido', loadError);
-        setHistoryError('Não foi possível carregar o histórico de aceites.');
-        return;
-      }
-      setHistoryError('');
-      setAcceptances(data || []);
-    }
-    loadAcceptances();
-    return () => { active = false; };
-  }, [order.id, order.driver_id, order.assigned_at]);
 
   useEffect(() => {
     setAddressInput(order.manual_navigation_address || '');
@@ -290,7 +266,7 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
   const addressLine2 = [order.neighborhood, order.complement].filter(Boolean).join(' · ');
   const receivedAt = order.created_at && clock(order.created_at);
   const ifoodLocalizer = order.subtotal?.customer?.phone?.localizer;
-  const history = getOrderHistory(order, acceptances);
+  const history = getOrderHistory(order, order.order_driver_acceptances || []);
 
   const touchStart = (event) => { dragStart.current = event.touches[0].clientY; };
   const touchMove = (event) => {
@@ -323,7 +299,7 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                   <h2 id={`order-details-title-${order.id}`} className="text-lg font-bold">
                     Pedido {order.display_id ? `#${order.display_id}` : ''}
                   </h2>
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${order.status === 'recebido' ? 'bg-[#E0E9FF] text-[#1D4ED8]' : BADGE_TONES.neutral}`}>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${order.status === 'recebido' ? 'bg-[#E0E9FF] text-[#1D4ED8]' : order.status === 'cancelado' ? BADGE_TONES.late : order.status === 'entregue' ? BADGE_TONES.online : BADGE_TONES.neutral}`}>
                     {order.status === 'recebido' ? 'Novo' : status.label}
                   </span>
                 </div>
@@ -506,9 +482,15 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                     </div>
                   </div>
                 ) : active ? (
-                  <p className="rounded-xl bg-[#FFF1CC] px-3 py-2 text-sm font-medium text-[#7A4E00]">
-                    Aguardando um entregador aceitar este pedido
-                  </p>
+                  <div className="space-y-2">
+                    <p className="rounded-xl bg-[#FFF1CC] px-3 py-2 text-sm font-medium text-[#7A4E00]">
+                      Aguardando um entregador aceitar este pedido
+                    </p>
+                    <Button variant="secondary" onClick={() => setShowDriverSelector(true)}
+                      disabled={Boolean(order.ifood_dispatching_at)}>
+                      Atribuir entregador
+                    </Button>
+                  </div>
                 ) : (
                   <p className="text-sm text-[#5F6368]">{driverName ? `Entregador: ${driverName}` : 'Sem entregador'}</p>
                 )}
@@ -542,7 +524,6 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                     </li>
                   ))}
                 </ol>
-                {historyError && <p role="alert" className="mt-2 text-xs text-red-700">{historyError}</p>}
                 {order.status === 'entregue' && order.delivered_at && (
                   <p className="mt-2 text-xs text-gray-400">Entregue em {fmtDate(order.delivered_at)}{driverName ? ` por ${driverName}` : ''}</p>
                 )}
@@ -602,7 +583,7 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
             onClick={event => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-gray-100 p-4">
               <div>
-                <h2 id={`driver-selector-title-${order.id}`} className="font-semibold text-gray-800">Trocar entregador</h2>
+                <h2 id={`driver-selector-title-${order.id}`} className="font-semibold text-gray-800">{order.driver_id ? 'Trocar entregador' : 'Atribuir entregador'}</h2>
                 <p className="mt-1 text-xs text-gray-500">Pedido {order.display_id ? `#${order.display_id}` : ''}</p>
               </div>
               <button type="button" autoFocus onClick={() => setShowDriverSelector(false)} disabled={loading('assign')}
@@ -610,12 +591,13 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                 className="rounded-full px-3 py-1 text-xl text-gray-400 hover:bg-gray-100 disabled:opacity-50">×</button>
             </div>
             <div className="max-h-[65vh] space-y-2 overflow-y-auto p-4">
+              <ErrorMsg message={error} />
               {drivers.filter(driver => driver.id !== order.driver_id).length === 0 ? (
-                <p className="py-6 text-center text-sm text-gray-500">Não há outros entregadores cadastrados para selecionar.</p>
+                <p className="py-6 text-center text-sm text-gray-500">Não há entregadores disponíveis para selecionar.</p>
               ) : drivers.filter(driver => driver.id !== order.driver_id).map(driver => (
                 <DriverOption key={driver.id} driver={driver} onSelect={assignDriver}
                   disabled={loading('assign') || Boolean(order.ifood_dispatching_at && order.status === 'pronto')}
-                  busyLabel={loading('assign') ? 'Trocando...' : undefined} />
+                  busyLabel={loading('assign') ? 'Atribuindo...' : undefined} />
               ))}
             </div>
           </section>
