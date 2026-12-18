@@ -9,6 +9,7 @@ import {
   cardDueDates, fmtBRL, fmtDate, fmtDateShort, cardOwed, lenderOwed,
 } from '../lib/constants';
 import { todayInBrazil } from '../lib/orderSettlement';
+import { cardsDueInWeek, payableWeekFor } from '../lib/financeOverview';
 import ExpenseForm from '../components/ExpenseForm';
 import ExpenseCard from '../components/ExpenseCard';
 import PaymentForm from '../components/PaymentForm';
@@ -125,17 +126,20 @@ export default function ExpensesPage() {
 
   const totalExpenses = visibleExpenses.reduce((s, e) => s + Number(e.amount), 0);
   const totalPayments = visiblePayments.reduce((s, p) => s + Number(p.amount), 0);
-  const recordedExpenses = expenses.reduce((s, e) => s + Number(e.amount), 0);
-  const recordedPayments = payments.reduce((s, p) => s + Number(p.amount), 0);
   const byCategory = cat => visibleExpenses.filter(e => e.category === cat).reduce((s, e) => s + Number(e.amount), 0);
-  const dashboardByCategory = cat => expenses.filter(e => e.category === cat).reduce((s, e) => s + Number(e.amount), 0);
   const cardSummaries = CARDS.map(key => ({
     key,
     info: CARD_INFO[key],
     due: cardDueDates(key),
     owed: cardOwed(key, expenses, payments),
   }));
-  const totalCardDebt = cardSummaries.reduce((sum, card) => sum + card.owed, 0);
+  const dashboardCards = cardSummaries.filter(card => card.key !== 'business');
+  const cardsWithActivity = dashboardCards.filter(card =>
+    expenses.some(expense => expense.payment_method === card.key) ||
+    payments.some(payment => payment.reference === card.key)
+  );
+  const payableWeek = payableWeekFor(todayInBrazil());
+  const cardsPayableThisWeek = cardsDueInWeek(cardsWithActivity, payableWeek);
   const dashboardLoading = loading || paymentsLoading;
   const dashboardError = expensesError || paymentsError;
 
@@ -233,45 +237,33 @@ export default function ExpensesPage() {
           <div className="space-y-4">
             {expensesError && <ErrorMsg message={`Erro ao carregar gastos: ${expensesError}`} />}
             {paymentsError && <ErrorMsg message={`Erro ao carregar pagamentos: ${paymentsError}`} />}
-            <section aria-label="Resumo de gastos registrados"
+            <section aria-label="Saldo total e saldo em caixa"
               className="rounded-2xl bg-gray-900 p-5 text-white shadow-sm sm:p-7">
               <div className="grid gap-6 sm:grid-cols-[1.3fr_1fr] sm:items-center">
                 <div>
-                  <p className="text-sm font-medium text-gray-300">Gastos registrados</p>
+                  <p className="text-sm font-medium uppercase tracking-wide text-gray-300">Saldo total · Saldo em caixa</p>
                   <p className="mt-2 text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
-                  {expensesError ? 'Indisponível' : loading ? 'Carregando...' : `R$ ${fmtBRL(recordedExpenses)}`}
+                    Saldo não registrado
                   </p>
                   <p className="mt-2 max-w-lg text-sm text-gray-300">
-                    Soma dos valores lançados em gastos. Não representa saldo bancário nem dinheiro disponível em conta.
+                    O controle financeiro registra gastos, pagamentos e repasses, mas não armazena saldos bancários ou de caixa. Para evitar um total incorreto, o saldo atual não é estimado a partir das despesas.
                   </p>
                 </div>
                 <div>
-                  <div className="mb-3 flex h-2 overflow-hidden rounded-full bg-gray-700"
-                    role="img"
-                    aria-label={loading ? 'Carregando distribuição dos gastos' : expensesError
-                      ? 'Distribuição dos gastos indisponível'
-                      : `Distribuição dos gastos: pessoal R$ ${fmtBRL(dashboardByCategory('pessoal'))}, empresarial R$ ${fmtBRL(dashboardByCategory('empresarial'))}`}>
-                    {!loading && !expensesError && recordedExpenses > 0 && (
-                      <>
-                        <span className="bg-indigo-300" style={{ width: `${dashboardByCategory('pessoal') / recordedExpenses * 100}%` }} />
-                        <span className="bg-emerald-300" style={{ width: `${dashboardByCategory('empresarial') / recordedExpenses * 100}%` }} />
-                      </>
+                  <p className="mb-3 text-sm font-semibold text-gray-200">Contas e meios cadastrados</p>
+                  <ul className="space-y-2 text-sm">
+                    <li className="flex items-center justify-between gap-3 border-t border-gray-700 pt-2">
+                      <span>Dinheiro em caixa</span><span className="text-gray-300">Saldo não cadastrado</span>
+                    </li>
+                    {cardsWithActivity.map(card => (
+                      <li key={card.key} className="flex items-center justify-between gap-3 border-t border-gray-700 pt-2">
+                        <span>{card.info.label}</span><span className="text-gray-300">Saldo não cadastrado</span>
+                      </li>
+                    ))}
+                    {cardsWithActivity.length === 0 && !loading && (
+                      <li className="border-t border-gray-700 pt-2 text-gray-300">Nenhum cartão com movimentação registrada.</li>
                     )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 text-sm">
-                    <div>
-                      <p className="text-gray-300">Pessoal</p>
-                      <p className="mt-1 font-semibold tabular-nums">
-                        {expensesError ? 'Indisponível' : loading ? 'Carregando...' : `R$ ${fmtBRL(dashboardByCategory('pessoal'))}`}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-gray-300">Empresarial</p>
-                      <p className="mt-1 font-semibold tabular-nums">
-                        {expensesError ? 'Indisponível' : loading ? 'Carregando...' : `R$ ${fmtBRL(dashboardByCategory('empresarial'))}`}
-                      </p>
-                    </div>
-                  </div>
+                  </ul>
                 </div>
               </div>
             </section>
@@ -280,21 +272,23 @@ export default function ExpensesPage() {
               <Card className="h-full">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-medium text-gray-500">Cartões a pagar</p>
-                    <p className="mt-1 text-2xl font-extrabold text-gray-900 tabular-nums">
-                      {dashboardError ? 'Indisponível' : dashboardLoading ? 'Carregando...' : `R$ ${fmtBRL(totalCardDebt)}`}
-                    </p>
+                    <p className="text-xs font-medium text-gray-500">Limite disponível nos cartões</p>
+                    <p className="mt-1 text-2xl font-extrabold text-gray-900">Não cadastrado</p>
                   </div>
                   <span aria-hidden="true" className="rounded-xl bg-indigo-50 px-3 py-2 text-lg">💳</span>
                 </div>
-                {!dashboardError && !dashboardLoading && <ul className="mt-4 space-y-3">
-                  {cardSummaries.map(card => (
+                <p className="mt-2 text-xs text-gray-500">
+                  Os limites contratados não são armazenados. Saldos devedores abaixo são calculados pelos gastos e pagamentos lançados.
+                </p>
+                {!expensesError && !paymentsError && !dashboardLoading && <ul className="mt-4 space-y-3">
+                  {cardsWithActivity.map(card => (
                     <li key={card.key} className="flex items-center justify-between gap-3 border-t border-gray-100 pt-3">
                       <div>
                         <p className="text-sm font-semibold text-gray-800">{card.info.label}</p>
                         {card.due && <p className="text-xs text-gray-500">Vence {fmtDateShort(card.due.dueDate)}</p>}
                       </div>
                       <div className="text-right">
+                        <p className="text-xs text-gray-500">Saldo devedor</p>
                         <p className="text-sm font-semibold tabular-nums text-gray-800">R$ {fmtBRL(card.owed)}</p>
                         {card.owed > 0.005 && (
                           <button type="button" onClick={() => openPayCard(card.key)}
@@ -306,48 +300,56 @@ export default function ExpensesPage() {
                     </li>
                   ))}
                 </ul>}
+                {!dashboardError && !dashboardLoading && cardsWithActivity.length === 0 && (
+                  <p className="mt-4 text-sm text-gray-500">Nenhum cartão com movimentação registrada.</p>
+                )}
                 <p className="mt-3 text-xs text-gray-500">
-                  Saldo calculado pelos gastos e pagamentos registrados. Datas seguem os vencimentos configurados para cada cartão.
+                  Cartões e vencimentos seguem os cadastros usados no financeiro.
                 </p>
               </Card>
 
               <Card className="h-full">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-medium text-gray-500">Pagamentos registrados</p>
+                    <p className="text-xs font-medium text-gray-500">Contas a pagar na semana</p>
                     <p className="mt-1 text-2xl font-extrabold text-gray-900 tabular-nums">
-                      {paymentsError ? 'Indisponível' : paymentsLoading ? 'Carregando...' : `R$ ${fmtBRL(recordedPayments)}`}
+                      {dashboardError ? 'Indisponível' : dashboardLoading ? 'Carregando...' : cardsPayableThisWeek.length
+                        ? 'Faturas por ciclo não calculadas' : 'Sem vencimentos registrados'}
                     </p>
-                    {!paymentsError && !paymentsLoading && (
-                      <p className="mt-1 text-xs text-gray-500">{payments.length} registro(s) no histórico</p>
-                    )}
+                    <p className="mt-1 text-xs text-gray-500">
+                      Ciclo de quarta a terça · {fmtDate(payableWeek.start)} a {fmtDate(payableWeek.end)}
+                    </p>
                   </div>
-                  <span aria-hidden="true" className="rounded-xl bg-emerald-50 px-3 py-2 text-lg">↗</span>
+                  <span aria-hidden="true" className="rounded-xl bg-rose-50 px-3 py-2 text-lg">▤</span>
                 </div>
-                {paymentsLoading ? (
-                  <p className="mt-4 text-sm text-gray-500">Carregando pagamentos...</p>
-                ) : paymentsError ? (
-                  <p className="mt-4 text-sm text-rose-700">Pagamentos indisponíveis.</p>
-                ) : payments.length === 0 ? (
-                  <p className="mt-4 text-sm text-gray-500">Nenhum pagamento registrado ainda.</p>
+                {dashboardLoading ? (
+                  <p className="mt-4 text-sm text-gray-500">Carregando vencimentos...</p>
+                ) : dashboardError ? (
+                  <p className="mt-4 text-sm text-rose-700">Vencimentos indisponíveis.</p>
+                ) : cardsPayableThisWeek.length === 0 ? (
+                  <p className="mt-4 text-sm text-gray-500">Nenhum saldo de cartão com vencimento neste ciclo.</p>
                 ) : (
                   <ul className="mt-4 space-y-3">
-                    {payments.slice(0, 3).map(p => (
-                      <li key={p.id} className="flex items-center justify-between gap-3 border-t border-gray-100 pt-3">
+                    {cardsPayableThisWeek.map(card => (
+                      <li key={card.key} className="flex items-center justify-between gap-3 border-t border-gray-100 pt-3">
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-gray-800">
-                            {CARD_INFO[p.reference]?.label ?? p.reference}
-                          </p>
-                          <p className="text-xs text-gray-500">{fmtDate(p.payment_date)}</p>
+                          <p className="truncate text-sm font-semibold text-gray-800">{card.info.label}</p>
+                          <p className="text-xs text-gray-500">Vence {fmtDate(card.due.dueDate)}</p>
                         </div>
-                        <p className="shrink-0 text-sm font-semibold tabular-nums text-emerald-700">R$ {fmtBRL(p.amount)}</p>
+                        <div className="shrink-0 text-right">
+                          <p className="text-xs text-gray-500">Saldo devedor registrado</p>
+                          <p className="text-sm font-semibold tabular-nums text-gray-800">R$ {fmtBRL(card.owed)}</p>
+                        </div>
                       </li>
                     ))}
                   </ul>
                 )}
+                <p className="mt-3 text-xs text-gray-500">
+                  O saldo devedor acumulado não representa o valor exato da fatura deste ciclo; parcelas mensais não são separadas por vencimento.
+                </p>
                 <button type="button" onClick={() => setTab('pagamentos')}
-                  className="mt-4 text-sm font-semibold text-brand-600 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
-                  Ver pagamentos
+                  className="mt-3 text-sm font-semibold text-brand-600 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+                  Ver pagamentos registrados
                 </button>
               </Card>
 
@@ -411,6 +413,12 @@ export default function ExpensesPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+              {!dashboardLoading && !dashboardError && (
+                <div className="mt-3 grid grid-cols-2 gap-3 border-t border-gray-100 pt-3 text-sm">
+                  <p><span className="text-gray-500">Gastos registrados: </span><strong>R$ {fmtBRL(recentMovements.filter(movement => movement.kind === 'gasto').reduce((sum, movement) => sum + movement.amount, 0))}</strong></p>
+                  <p><span className="text-gray-500">Pagamentos registrados: </span><strong>R$ {fmtBRL(recentMovements.filter(movement => movement.kind === 'pagamento').reduce((sum, movement) => sum + movement.amount, 0))}</strong></p>
+                </div>
               )}
               <p className="mt-2 text-xs text-gray-500">
                 Receitas de pedidos são estimadas separadamente na seção Repasses; estes registros não incluem saldo bancário.
