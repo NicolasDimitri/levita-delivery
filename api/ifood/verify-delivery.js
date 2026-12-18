@@ -1,218 +1,154 @@
-// Chamado pela tela do entregador quando ele confirma uma entrega.
-// Body esperado: { orderId: <uuid do supabase>, code?: string, useStoredCode?: boolean }
-
-import { waitUntil as vercelWaitUntil } from '@vercel/functions';
+import { waitUntil } from '@vercel/functions';
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { verifyDeliveryCode } from '../../lib/ifood.js';
 import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
+import { checkDeliveryTokenConfiguration, openDeliveryToken, sealDeliveryToken } from '../../lib/deliveryConfirmationToken.js';
+import { finalizeDelivery, publicProgress, readDeliveryProgress } from '../../lib/deliveryConfirmationFinalizer.js';
+
+const ORDER_FIELDS = 'id, status, driver_id, ifood_order_id, ifood_customer_id, latitude, longitude, route_latitude, route_longitude, delivery_confirmation_progress(state, driver_id)';
 
 export function createVerifyDeliveryHandler({
-  db = supabaseAdmin,
-  verifyCode = verifyDeliveryCode,
-  waitUntil = vercelWaitUntil,
-  recordEarnings = recordDriverEarnings,
-  logger = console
-} = {}) {
+  db,
+  verifyCode,
+  recordEarnings,
+  scheduleBackground
+}) {
   return async function handler(req, res) {
-    logger.log('=== [API /api/ifood/verify-delivery] REQUISIÇÃO RECEBIDA ===', {
-      method: req.method,
-      url: req.url,
-      hasAuth: Boolean(req.headers.authorization),
-      query: req.query
-    });
-
-    if (req.method !== 'POST') {
-      return res.status(405).json({ error: 'Method not allowed' });
-    }
-
-    const authHeader = req.headers.authorization || '';
-    const jwt = authHeader.replace('Bearer ', '');
-
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const jwt = (req.headers.authorization || '').replace('Bearer ', '');
     const { data: userData, error: userError } = await db.auth.getUser(jwt);
-    if (userError || !userData?.user) {
-      logger.log('=== [API /api/ifood/verify-delivery] FALHA NA AUTENTICAÇÃO ===');
-      return res.status(401).json({ error: 'Não autenticado' });
-    }
+    if (userError || !userData?.user) return res.status(401).json({ error: 'Não autenticado' });
     const requesterId = userData.user.id;
-
-    const { orderId, code, useStoredCode } = req.body || {};
-
-    logger.log('=== [VERIFY-DELIVERY] requisição recebida do app do entregador ===', {
-      orderId,
-      hasCode: Boolean(code),
-      useStoredCode,
-      requesterId
-    });
-
-    if (!orderId) {
-      return res.status(400).json({ error: 'orderId é obrigatório' });
+    const { orderId, code, useStoredCode, storedCodeCredential, receipt, action = 'verify' } = req.body || {};
+    if (!['verify', 'status', 'finalize', 'list'].includes(action)) {
+      return res.status(400).json({ error: 'Ação inválida' });
     }
 
-    const { data: order, error: orderError } = await db
-      .from('orders')
-      .select('id, status, driver_id, ifood_order_id, ifood_customer_id, latitude, longitude, route_latitude, route_longitude')
-      .eq('id', orderId)
-      .single();
-
-    if (orderError || !order) {
-      logger.log('=== [API /api/ifood/verify-delivery] PEDIDO NÃO ENCONTRADO ===', { orderId, orderError: Boolean(orderError) });
-      return res.status(404).json({ error: 'Pedido não encontrado' });
+    res.setHeader('Cache-Control', 'no-store');
+    if (action === 'list') {
+      const { data, error } = await db.from('delivery_confirmation_progress')
+        .select('order_id, orders!inner(id, driver_id, customer_name, display_id)')
+        .eq('driver_id', requesterId)
+        .eq('state', 'pending')
+        .eq('orders.driver_id', requesterId);
+      if (error) {
+        console.error('=== [VERIFY-DELIVERY] falha ao listar confirmações pendentes ===', { error: error.code });
+        return res.status(500).json({ error: 'Não foi possível carregar as confirmações pendentes' });
+      }
+      return res.status(200).json({ pending: (data || []).map(row => row.orders) });
     }
 
+    if (!orderId) return res.status(400).json({ error: 'orderId é obrigatório' });
+    const { data: order, error: orderError } = await db.from('orders')
+      .select(ORDER_FIELDS).eq('id', orderId).single();
+    if (orderError || !order) return res.status(404).json({ error: 'Pedido não encontrado' });
+
+    let isAdmin = false;
+    if (order.driver_id !== requesterId) {
+      const { data: profile } = await db.from('profiles').select('role').eq('id', requesterId).single();
+      if (profile?.role !== 'admin') return res.status(403).json({ error: 'Sem permissão para confirmar esse pedido' });
+      isAdmin = true;
+    }
+
+    const progressRelation = Array.isArray(order.delivery_confirmation_progress)
+      ? order.delivery_confirmation_progress[0]
+      : order.delivery_confirmation_progress;
+    if (progressRelation && progressRelation.driver_id !== order.driver_id) {
+      return res.status(409).json({ error: 'O entregador responsável pelo pedido mudou' });
+    }
+
+    if (action === 'status') {
+      try {
+        return res.status(200).json(publicProgress(await readDeliveryProgress(db, order.id)));
+      } catch (error) {
+        console.error('=== [VERIFY-DELIVERY] falha ao consultar progresso ===', { orderId, error: error.code });
+        return res.status(500).json({ error: 'Não foi possível consultar a confirmação' });
+      }
+    }
+
+    if (action === 'finalize') {
+      try {
+        const background = finalizeDelivery({ db, order, requesterId, isAdmin, receiptToken: receipt, recordEarnings })
+          .catch(error => {
+            console.error('=== [VERIFY-DELIVERY] falha na tarefa de finalização ===', { orderId, code: error.code || null });
+          });
+        scheduleBackground(background);
+        return res.status(200).json({ state: 'running' });
+      } catch (error) {
+        console.error('=== [VERIFY-DELIVERY] falha ao iniciar finalização ===', { orderId, code: error.code || null });
+        return res.status(503).json({ error: 'Não foi possível finalizar a entrega. Tente novamente.' });
+      }
+    }
+
+    if (progressRelation) {
+      return res.status(200).json({ valid: true, state: progressRelation.state });
+    }
     if (order.status !== 'em_rota') {
       return res.status(409).json({ error: 'A entrega só pode ser confirmada depois do despacho' });
     }
 
-    // só o entregador responsável ou um admin pode confirmar essa entrega
-    if (order.driver_id !== requesterId) {
-      const { data: profile } = await db
-        .from('profiles')
-        .select('role')
-        .eq('id', requesterId)
-        .single();
-
-      if (profile?.role !== 'admin') {
-        return res.status(403).json({ error: 'Sem permissão para confirmar esse pedido' });
-      }
+    try {
+      checkDeliveryTokenConfiguration();
+    } catch (error) {
+      console.error('=== [VERIFY-DELIVERY] configuração de credencial indisponível ===', { orderId, error: error.message });
+      return res.status(503).json({ error: 'Configuração de confirmação indisponível' });
     }
 
     let codeToUse = code;
-
     if (useStoredCode) {
-      const { data: cliente } = await db
-        .from('clientes')
-        .select('ultimo_codigo_confirmacao')
-        .eq('ifood_customer_id', order.ifood_customer_id)
-        .maybeSingle();
-
-      if (!cliente?.ultimo_codigo_confirmacao) {
-        return res.status(400).json({ error: 'Não há código salvo para esse cliente ainda' });
+      let saved;
+      try {
+        saved = openDeliveryToken(storedCodeCredential, 'stored-code');
+      } catch {
+        return res.status(400).json({ error: 'Credencial do código salvo inválida ou expirada. Atualize a tela.' });
       }
-      codeToUse = cliente.ultimo_codigo_confirmacao;
+      if (saved.orderId !== order.id || saved.requesterId !== requesterId ||
+          saved.driverId !== order.driver_id || saved.customerId !== order.ifood_customer_id) {
+        return res.status(403).json({ error: 'Credencial do código salvo não corresponde ao pedido' });
+      }
+      codeToUse = saved.code;
     }
-
-    if (!codeToUse) {
+    if (typeof codeToUse !== 'string' || !codeToUse) {
       return res.status(400).json({ error: 'Código não informado' });
     }
 
     let result;
     try {
       result = await verifyCode(order.ifood_order_id, codeToUse);
-      logger.log('=== [VERIFY-DELIVERY] resposta do iFood (verifyDeliveryCode) ===', { valid: Boolean(result?.valid) });
-    } catch (err) {
-      logger.error('=== [VERIFY-DELIVERY] erro retornado pelo iFood ===');
-      logger.error(err.message);
-      return res.status(502).json({ error: err.message });
+    } catch (error) {
+      console.error('=== [VERIFY-DELIVERY] resultado do iFood indisponível ===', { orderId });
+      return res.status(502).json({ error: 'Não foi possível confirmar o resultado no iFood. Consulte o estado antes de tentar novamente.', uncertain: true });
+    }
+    if (result?.valid === false) return res.status(200).json({ valid: false });
+    if (result?.valid !== true) {
+      console.error('=== [VERIFY-DELIVERY] resposta inesperada do iFood ===', { orderId });
+      return res.status(502).json({ error: 'Não foi possível determinar o resultado no iFood. Consulte o estado antes de tentar novamente.', uncertain: true });
     }
 
-    if (!result.valid) {
-      return res.status(200).json({ valid: false });
-    }
-
-    const response = res.status(200).json({ valid: true });
-    const finalization = Promise.resolve()
-      .then(() => finalizeDelivery(db, order, codeToUse, recordEarnings, logger))
-      .catch((err) => {
-        logger.error('iFood confirmou a entrega, mas a finalização em segundo plano falhou', {
-          orderId: order.id,
-          error: err.message
-        });
-      });
-
+    const confirmedAt = new Date().toISOString();
+    let receiptToken;
     try {
-      waitUntil(finalization);
-    } catch (err) {
-      logger.error('Não foi possível registrar a finalização com waitUntil', {
+      receiptToken = sealDeliveryToken({
         orderId: order.id,
-        error: err.message
-      });
+        ifoodOrderId: order.ifood_order_id,
+        driverId: order.driver_id,
+        customerId: order.ifood_customer_id,
+        requesterId,
+        code: codeToUse,
+        confirmedAt
+      }, 'receipt', 24 * 60 * 60 * 1000);
+    } catch (error) {
+      console.error('=== [VERIFY-DELIVERY] falha ao gerar comprovante após confirmação ===', { orderId });
+      return res.status(503).json({ error: 'iFood confirmou o código, mas não foi possível registrar a confirmação. Contate o suporte.', uncertain: true });
     }
 
-    return response;
+    res.status(200).json({ valid: true, state: 'running', receipt: receiptToken });
   };
 }
 
-async function finalizeDelivery(db, order, codeToUse, recordEarnings, logger) {
-  let updateOrderQuery = db
-    .from('orders')
-    .update({
-      status: 'entregue',
-      delivery_code_confirmado: codeToUse,
-      delivered_at: new Date().toISOString()
-    })
-    .eq('id', order.id)
-    .eq('status', 'em_rota');
-  updateOrderQuery = filterByDriver(updateOrderQuery, order.driver_id);
-  const { data: updatedOrder, error: updateOrderError } = await updateOrderQuery
-    .select('id, status, driver_id, latitude, longitude, route_latitude, route_longitude')
-    .maybeSingle();
-
-  if (updateOrderError) throw updateOrderError;
-
-  let finalizedOrder = updatedOrder;
-  if (!finalizedOrder) {
-    const { data: latestOrder, error: latestOrderError } = await db
-      .from('orders')
-      .select('id, status, driver_id, latitude, longitude, route_latitude, route_longitude')
-      .eq('id', order.id)
-      .maybeSingle();
-    if (latestOrderError) throw latestOrderError;
-    if (!latestOrder || latestOrder.status !== 'entregue' || latestOrder.driver_id !== order.driver_id) {
-      throw new Error('O status ou entregador do pedido mudou durante a confirmação');
-    }
-
-    let saveCodeQuery = db
-      .from('orders')
-      .update({ delivery_code_confirmado: codeToUse })
-      .eq('id', order.id)
-      .eq('status', 'entregue');
-    saveCodeQuery = filterByDriver(saveCodeQuery, order.driver_id);
-    const { data: orderWithCode, error: saveCodeError } = await saveCodeQuery
-      .select('id, status, driver_id, latitude, longitude, route_latitude, route_longitude')
-      .maybeSingle();
-    if (saveCodeError) throw saveCodeError;
-    if (!orderWithCode) throw new Error('Não foi possível salvar o código na entrega já concluída');
-    finalizedOrder = orderWithCode;
-
-    logger.log('=== [VERIFY-DELIVERY] conclusão reconciliada com o webhook ===', {
-      orderId: order.id
-    });
-  }
-
-  if (order.ifood_customer_id) {
-    try {
-      const { error: updateClienteError } = await db
-        .from('clientes')
-        .update({
-          ultimo_codigo_confirmacao: codeToUse,
-          ultimo_codigo_confirmado_em: new Date().toISOString()
-        })
-        .eq('ifood_customer_id', order.ifood_customer_id);
-
-      if (updateClienteError) {
-        logger.error('=== [VERIFY-DELIVERY] falha ao salvar codigo do cliente ===', updateClienteError);
-      }
-    } catch (err) {
-      logger.error('=== [VERIFY-DELIVERY] falha ao salvar codigo do cliente ===', err);
-    }
-  }
-
-  if (finalizedOrder.driver_id) {
-    try {
-      await recordEarnings(db, finalizedOrder);
-    } catch (err) {
-      logger.error('=== [VERIFY-DELIVERY] falha ao registrar repasse do entregador ===', {
-        orderId: order.id,
-        error: err.message
-      });
-    }
-  }
-
-  logger.log('=== [VERIFY-DELIVERY] finalização concluída ===', { orderId: order.id });
-}
-
-function filterByDriver(query, driverId) {
-  return driverId ? query.eq('driver_id', driverId) : query.is('driver_id', null);
-}
-
-export default createVerifyDeliveryHandler();
+export default createVerifyDeliveryHandler({
+  db: supabaseAdmin,
+  verifyCode: verifyDeliveryCode,
+  recordEarnings: recordDriverEarnings,
+  scheduleBackground: waitUntil
+});

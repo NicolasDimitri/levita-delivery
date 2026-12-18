@@ -11,25 +11,38 @@ import DirectionBadge from './DirectionBadge';
 export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, onChanged, currentDistanceKm, metrics }) {
   const [copied, setCopied] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
+  const [storedCodeCredential, setStoredCodeCredential] = useState(null);
   const { call } = useApi();
 
   useEffect(() => {
     let active = true;
     setHasStoredCode(false);
+    setStoredCodeCredential(null);
     if (order.status !== 'em_rota') return () => { active = false; };
 
-    call(`/api/ifood/order-meta?orderId=${order.id}`, { method: 'GET' })
-      .then(({ hasStoredCode: storedCode }) => {
-        if (active) setHasStoredCode(Boolean(storedCode));
-      })
-      .catch((error) => {
-        console.error('Não foi possível verificar se o pedido tem código salvo', {
-          orderId: order.id,
-          error
+    const refreshCredential = () => {
+      call(`/api/ifood/order-meta?orderId=${order.id}`, { method: 'GET' })
+        .then(({ hasStoredCode: storedCode, storedCodeCredential: credential }) => {
+          if (active) {
+            setHasStoredCode(Boolean(storedCode && credential));
+            setStoredCodeCredential(credential || null);
+          }
+        })
+        .catch((error) => {
+          if (active) {
+            setHasStoredCode(false);
+            setStoredCodeCredential(null);
+          }
+          console.error('Não foi possível verificar se o pedido tem código salvo', {
+            orderId: order.id,
+            error
+          });
         });
-      });
+    };
+    refreshCredential();
+    const intervalId = window.setInterval(refreshCredential, 10 * 60 * 1000);
 
-    return () => { active = false; };
+    return () => { active = false; window.clearInterval(intervalId); };
   }, [call, order.id, order.status]);
 
   const destination = getGoogleMapsDestination(order).destination;
@@ -173,7 +186,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
               className="rounded-lg border border-gray-300 px-2 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">
               {copied ? 'Endereço copiado!' : copyAddress ? 'Copiar endereço' : 'Endereço indisponível'}
             </button>
-            <button type="button" onClick={() => onConfirmDelivery(order, hasStoredCode)}
+            <button type="button"             onClick={() => onConfirmDelivery(order, hasStoredCode, storedCodeCredential)}
               className="rounded-lg bg-brand-500 px-2 py-3 text-sm font-semibold text-white hover:bg-brand-600">
               Confirmar entrega
             </button>
