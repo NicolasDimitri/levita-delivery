@@ -44,18 +44,16 @@ export default function DirectionBadge({
       : 'Estimativa em linha reta desde a loja; a rota ainda não foi calculada.';
 
   return (
-    <div className={`flex items-start gap-2 ${horizontal ? 'flex-row flex-wrap' : 'flex-col'}`}>
+    <div className={`flex gap-2 ${horizontal ? 'flex-row flex-wrap items-center' : 'flex-col items-start'}`}>
       <Badge color={direction?.color || 'gray'}>
         {direction
           ? <>{direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
           : 'Direção indisponível'}
       </Badge>
       {distanceKm !== undefined && (
-        <span title={distanceTitle}>
-          <Badge color={distanceColor}>
-            {formatDistance(distanceKm)}
-          </Badge>
-        </span>
+        <Badge color={distanceColor} title={distanceTitle}>
+          {formatDistance(distanceKm)}
+        </Badge>
       )}
       {distanceKm === undefined && showMissingDistance && <Badge color="gray">Distância indisponível</Badge>}
       {durationMinutes !== null && <Badge color="gray">{formatDuration(durationMinutes)}</Badge>}

@@ -24,7 +24,7 @@ export function Button({ children, variant = 'primary', size = 'md', className =
   );
 }
 
-export function Badge({ children, color = 'gray' }) {
+export function Badge({ children, color = 'gray', title }) {
   const colors = {
     gray:   'bg-gray-100 text-gray-600',
     red:    'bg-red-100 text-red-700',
@@ -40,7 +40,7 @@ export function Badge({ children, color = 'gray' }) {
     emerald:'bg-emerald-100 text-emerald-700',
   };
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${colors[color] ?? colors.gray}`}>
+    <span title={title} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${colors[color] ?? colors.gray}`}>
       {children}
     </span>
   );
