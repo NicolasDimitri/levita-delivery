@@ -13,6 +13,7 @@ let failLookup = false;
 let simulatePlaced = false;
 let simulateConcluded = false;
 let simulateVerification = false;
+let cachedRoute: unknown = null;
 let routeRequest: unknown;
 let savedEarnings: unknown;
 let calls: string[] = [];
@@ -64,6 +65,9 @@ globalThis.fetch = (input, init) => {
     if (init?.method === 'GET') return Promise.resolve(Response.json({ id: 'history-1', valor_entrega: null }));
     if (init?.method === 'PATCH') savedEarnings = JSON.parse(String(init.body));
     return Promise.resolve(new Response(null, { status: 201 }));
+  }
+  if ((simulateConcluded || simulateVerification) && url.pathname.endsWith('/order_store_route_metrics')) {
+    return Promise.resolve(Response.json(cachedRoute));
   }
   if (simulatePlaced && url.pathname.endsWith('/orders')) {
     if (init?.method === 'GET') return Promise.resolve(Response.json(null));

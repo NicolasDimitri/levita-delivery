@@ -64,7 +64,33 @@ export default function DriverPage() {
   const [routeDistanceResult, setRouteDistanceResult] = useState(null);
   const [recalculatingDistances, setRecalculatingDistances] = useState(false);
   const [routeDistanceError, setRouteDistanceError] = useState('');
+  const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
+  const routeMetricsRequests = useRef({});
+  const routeMetricsRequestId = useRef(0);
   const balanceRequest = useRef(0);
+
+  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
+    const orders = (ordersToMeasure || []).filter(order => order?.id).slice(0, 3);
+    if (!orders.length) return;
+    const requestId = ++routeMetricsRequestId.current;
+    orders.forEach(order => { routeMetricsRequests.current[order.id] = requestId; });
+    try {
+      const response = await call('/api/driver/request-withdrawal', {
+        body: { action: 'get_store_metrics', orderIds: orders.map(order => order.id) }
+      });
+      setStoreRouteMetrics(previous => {
+        const next = { ...previous };
+        (response.metrics || []).forEach(metric => {
+          if (routeMetricsRequests.current[metric.orderId] === requestId) {
+            next[metric.orderId] = metric;
+          }
+        });
+        return next;
+      });
+    } catch (error) {
+      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+    }
+  }, [call]);
 
   const loadOrders = useCallback(async () => {
     const { data, error } = await supabase
@@ -80,8 +106,9 @@ export default function DriverPage() {
     }
     setOrdersError('');
     setOrders(data || []);
+    loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota'));
     setLoading(false);
-  }, [session]);
+  }, [session, loadStoreRouteMetrics]);
 
   const loadAvailableOrders = useCallback(async () => {
     const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
@@ -95,11 +122,13 @@ export default function DriverPage() {
     }
     setAvailableOrdersError('');
     const coordinatesById = new Map((directions || []).map(row => [row.id, row]));
-    setAvailableOrders((data || []).map(order => ({
+    const loadedOrders = (data || []).map(order => ({
       ...order,
       ...(coordinatesById.get(order.id) || {})
-    })));
-  }, []);
+    }));
+    setAvailableOrders(loadedOrders);
+    loadStoreRouteMetrics(loadedOrders);
+  }, [loadStoreRouteMetrics]);
 
   const loadFinishedOrders = useCallback(async () => {
     const { data } = await supabase
@@ -378,6 +407,7 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
+                    metrics={storeRouteMetrics[order.id]}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -413,7 +443,7 @@ export default function DriverPage() {
                         </button>
                       )}
                     </div>
-                    <p className="mt-2">O planejamento usa as coordenadas originais do iFood, mesmo quando a localização foi corrigida. As distâncias partem da última entrega concluída (ou da loja) e não alteram o repasse.</p>
+                    <p className="mt-2">O planejamento usa as coordenadas corrigidas pelo administrador quando disponíveis. As distâncias partem da última entrega concluída (ou da loja) e não alteram o repasse.</p>
                     {routePlanError && <p className="text-red-700">{routePlanError}</p>}
                     {routePlan && !planValid && <p className="text-amber-700">Os pedidos ou coordenadas mudaram. Calcule novamente.</p>}
                     {planValid && <p className="font-semibold text-blue-800">Ordem sugerida: {orderedRouteOrders.map(order => `#${order.display_id || order.id.slice(0, 8)}`).join(' → ')}</p>}
@@ -453,6 +483,7 @@ export default function DriverPage() {
                   order={o}
                   navigationApp={navigationApp}
                   currentDistanceKm={currentRouteDistances[o.id]}
+                  metrics={storeRouteMetrics[o.id]}
                   onConfirmDelivery={(order, hasStoredCode) => setConfirmingDelivery({ order, hasStoredCode })}
                 />
               ))}

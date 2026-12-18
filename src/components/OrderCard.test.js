@@ -34,7 +34,7 @@ const base = {
   order_items: [{ id: 'i1', quantity: 2, name: 'Pizza' }]
 };
 
-test('entregador vê distância e direção lado a lado e tempo no pedido disponível', async () => {
+test('entregador vê direção, distância e tempo em flags compactas', async () => {
   await withModules(({ AvailableOrderCard, DeliveryCard }) => {
     const render = (component, order) => renderToStaticMarkup(React.createElement(component, { order }));
     const order = {
@@ -43,8 +43,10 @@ test('entregador vê distância e direção lado a lado e tempo no pedido dispon
     };
     const available = render(AvailableOrderCard, order);
     assert.match(available, /flex-row flex-wrap/);
-    assert.match(available, /Direção:.*Norte/);
-    assert.match(available, /Distância aprox\.:.*km/);
+    assert.match(available, /Norte/);
+    assert.match(available, /km/);
+    assert.ok(!available.includes('Direção:'));
+    assert.ok(!available.includes('Distância aprox.:'));
     assert.match(available, /Previsão [0-9]+:[0-9]{2}/);
     assert.match(render(DeliveryCard, order), /flex-row flex-wrap/);
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: new Date(Date.now() - 60000).toISOString() }), /Atrasado/);
@@ -60,8 +62,9 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     assert.ok(html.includes('Nicolas D.'));
     assert.ok(html.includes('Centro · 2 itens'));
     assert.ok(html.indexOf('Direção indisponível') < html.indexOf('Centro · 2 itens'));
-    assert.match(html, /flex-row flex-wrap[^"]*">.*Direção indisponível.*Distância indisponível/);
+    assert.match(html, /flex-row flex-wrap[^"]*">.*Direção indisponível.*Distância indisponível.*Tempo indisponível/);
     assert.ok(html.includes('Distância indisponível'));
+    assert.ok(html.includes('Tempo indisponível'));
     assert.ok(html.includes('Aguardando entregador'));
     assert.ok(html.includes('>Aceitar<'));
     assert.ok(!html.includes('Cancelar pedido'));
@@ -71,8 +74,18 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     const withCoordinates = renderToStaticMarkup(React.createElement(OrderCard, {
       order: { ...base, latitude: -7.20, longitude: -35.868339 }, drivers: []
     }));
-    assert.match(withCoordinates, /Direção:.*Norte/);
-    assert.match(withCoordinates, /Distância aprox\.:.*km/);
+    assert.match(withCoordinates, /Norte/);
+    assert.match(withCoordinates, /km/);
+    assert.ok(!withCoordinates.includes('Direção:'));
+    assert.ok(!withCoordinates.includes('Distância aprox.:'));
+
+    const withMetrics = renderToStaticMarkup(React.createElement(OrderCard, {
+      order: { ...base, latitude: -7.2, longitude: -35.8 },
+      metrics: { distanceKm: 4.3, durationMinutes: 15 },
+      drivers: []
+    }));
+    assert.match(withMetrics, /4,3 km/);
+    assert.match(withMetrics, /15 min/);
   });
 });
 
