@@ -18,11 +18,17 @@ import {
   buildGoogleMapsRouteBatches,
   buildWazeDestinationUrl,
   getGoogleMapsDestination,
+  getOrderDestinationCoordinates,
   STORE_COORDINATES,
   STORE_RETURN_ADDRESS
 } from '../../lib/deliveryAddress';
 
 const NAVIGATION_APP_STORAGE_KEY = 'delivery-navigation-app';
+
+function routeMetricsKey(order) {
+  const coordinates = getOrderDestinationCoordinates(order);
+  return coordinates ? `${coordinates.latitude}:${coordinates.longitude}` : null;
+}
 
 function getPreferredNavigationApp() {
   try {
@@ -67,6 +73,7 @@ export default function DriverPage() {
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const routeMetricsRequests = useRef({});
   const routeMetricsRequestId = useRef(0);
+  const routeDistanceRequestId = useRef(0);
   const balanceRequest = useRef(0);
   const ordersRequest = useRef(0);
   const availableOrdersRequest = useRef(0);
@@ -76,20 +83,53 @@ export default function DriverPage() {
     if (!orders.length) return;
     const requestId = ++routeMetricsRequestId.current;
     orders.forEach(order => { routeMetricsRequests.current[order.id] = requestId; });
+    const measurableOrders = orders.filter(order => routeMetricsKey(order));
+    setStoreRouteMetrics(previous => {
+      const next = { ...previous };
+      orders.forEach(order => {
+        const key = routeMetricsKey(order);
+        const existing = next[order.id];
+        if (key && existing?.key === key && existing.status === 'ready' && existing.metrics) return;
+        next[order.id] = { key, status: key ? 'loading' : 'error' };
+      });
+      return next;
+    });
+    if (!measurableOrders.length) return;
     try {
       const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: orders.map(order => order.id) }
+        body: { action: 'get_store_metrics', orderIds: measurableOrders.map(order => order.id) }
       });
       setStoreRouteMetrics(previous => {
         const next = { ...previous };
-        (response.metrics || []).forEach(metric => {
-          if (routeMetricsRequests.current[metric.orderId] === requestId) {
-            next[metric.orderId] = metric;
+        const metricsById = new Map((response.metrics || []).map(metric => [metric.orderId, metric]));
+        measurableOrders.forEach(order => {
+          if (routeMetricsRequests.current[order.id] === requestId) {
+            const metric = metricsById.get(order.id);
+            const key = routeMetricsKey(order);
+            const existing = next[order.id];
+            next[order.id] = metric
+              ? { key, status: 'ready', metrics: metric }
+              : existing?.key === key && existing.metrics
+                ? existing
+                : { key, status: 'error' };
           }
         });
         return next;
       });
     } catch (error) {
+      setStoreRouteMetrics(previous => {
+        const next = { ...previous };
+        measurableOrders.forEach(order => {
+          if (routeMetricsRequests.current[order.id] === requestId) {
+            const key = routeMetricsKey(order);
+            const existing = next[order.id];
+            next[order.id] = existing?.key === key && existing.metrics
+              ? existing
+              : { key, status: 'error' };
+          }
+        });
+        return next;
+      });
       console.error('Não foi possível calcular distância e tempo dos pedidos', error);
     }
   }, [call]);
@@ -270,10 +310,10 @@ export default function DriverPage() {
   ];
 
   const routeOrders = orders.filter((order) => order.status === 'em_rota');
-  const routeOrderKey = order => `${order.latitude}:${order.longitude}`;
+  const routeOrderKey = routeMetricsKey;
   const routeDistanceSignature = routeOrders.map(order => `${order.id}:${routeOrderKey(order)}`).join('|');
-  const currentRouteDistances = routeDistanceResult?.signature === routeDistanceSignature
-    ? routeDistanceResult.distances
+  const currentRouteMetrics = routeDistanceResult?.signature === routeDistanceSignature
+    ? routeDistanceResult.metrics
     : {};
   const planValid = routePlan && routeOrders.every(order => routePlan.keys[order.id] === routeOrderKey(order));
   const orderedRouteOrders = planValid
@@ -332,20 +372,23 @@ export default function DriverPage() {
 
   async function recalculateRouteDistances() {
     const signature = routeDistanceSignature;
+    const requestId = ++routeDistanceRequestId.current;
     setRecalculatingDistances(true);
     setRouteDistanceError('');
     try {
       const response = await call('/api/driver/request-withdrawal', {
         body: { action: 'recalculate_route_distances', orderIds: routeOrders.map(order => order.id) }
       });
-      setRouteDistanceResult({
-        signature,
-        distances: Object.fromEntries(response.distances.map(item => [item.orderId, item.distanceKm]))
-      });
+      if (requestId === routeDistanceRequestId.current) {
+        setRouteDistanceResult({
+          signature,
+          metrics: Object.fromEntries(response.metrics.map(item => [item.orderId, item]))
+        });
+      }
     } catch (error) {
-      setRouteDistanceError(error.message);
+      if (requestId === routeDistanceRequestId.current) setRouteDistanceError(error.message);
     } finally {
-      setRecalculatingDistances(false);
+      if (requestId === routeDistanceRequestId.current) setRecalculatingDistances(false);
     }
   }
 
@@ -427,7 +470,10 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
-                    metrics={storeRouteMetrics[order.id]}
+                    metrics={storeRouteMetrics[order.id]?.key === routeMetricsKey(order)
+                      ? storeRouteMetrics[order.id]?.metrics : undefined}
+                    metricsStatus={storeRouteMetrics[order.id]?.key === routeMetricsKey(order)
+                      ? storeRouteMetrics[order.id]?.status : routeMetricsKey(order) ? 'loading' : 'error'}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -502,8 +548,11 @@ export default function DriverPage() {
                   key={o.id}
                   order={o}
                   navigationApp={navigationApp}
-                  currentDistanceKm={currentRouteDistances[o.id]}
-                  metrics={storeRouteMetrics[o.id]}
+                  metrics={currentRouteMetrics[o.id] ||
+                    (storeRouteMetrics[o.id]?.key === routeOrderKey(o) ? storeRouteMetrics[o.id]?.metrics : undefined)}
+                  metricsStatus={currentRouteMetrics[o.id] ? 'ready' :
+                    (storeRouteMetrics[o.id]?.key === routeOrderKey(o)
+                      ? storeRouteMetrics[o.id]?.status : routeOrderKey(o) ? 'loading' : 'error')}
                   onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}

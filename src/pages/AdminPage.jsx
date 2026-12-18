@@ -7,6 +7,7 @@ import { TabBar, Button, EmptyState, Badge, ErrorMsg, Sheet, CurrencyInput, Inpu
 import { fmtBRL } from '../lib/constants';
 import { ordersForActiveColumn } from '../lib/activeOrders';
 import { calculateDriverBalance } from '../lib/driverBalance';
+import { getOrderDestinationCoordinates } from '../../lib/deliveryAddress.js';
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
@@ -29,6 +30,11 @@ const TABS = [
 ];
 
 const ORDER_SELECT = '*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*)), order_driver_acceptances(id, driver_name, accepted_at, assignment_type)';
+
+function routeMetricsKey(order) {
+  const coordinates = getOrderDestinationCoordinates(order);
+  return coordinates ? `${coordinates.latitude}:${coordinates.longitude}` : null;
+}
 
 export default function AdminPage() {
   const { signOut, profile } = useAuth();
@@ -77,20 +83,53 @@ export default function AdminPage() {
     if (!orders.length) return;
     const requestId = ++routeMetricsRequestId.current;
     orders.forEach(order => { routeMetricsRequests.current[order.id] = requestId; });
+    const measurableOrders = orders.filter(order => routeMetricsKey(order));
+    setStoreRouteMetrics(previous => {
+      const next = { ...previous };
+      orders.forEach(order => {
+        const key = routeMetricsKey(order);
+        const existing = next[order.id];
+        if (key && existing?.key === key && existing.status === 'ready' && existing.metrics) return;
+        next[order.id] = { key, status: key ? 'loading' : 'error' };
+      });
+      return next;
+    });
+    if (!measurableOrders.length) return;
     try {
       const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: orders.map(order => order.id) }
+        body: { action: 'get_store_metrics', orderIds: measurableOrders.map(order => order.id) }
       });
       setStoreRouteMetrics(previous => {
         const next = { ...previous };
-        (response.metrics || []).forEach(metric => {
-          if (routeMetricsRequests.current[metric.orderId] === requestId) {
-            next[metric.orderId] = metric;
+        const metricsById = new Map((response.metrics || []).map(metric => [metric.orderId, metric]));
+        measurableOrders.forEach(order => {
+          if (routeMetricsRequests.current[order.id] === requestId) {
+            const metric = metricsById.get(order.id);
+            const key = routeMetricsKey(order);
+            const existing = next[order.id];
+            next[order.id] = metric
+              ? { key, status: 'ready', metrics: metric }
+              : existing?.key === key && existing.metrics
+                ? existing
+                : { key, status: 'error' };
           }
         });
         return next;
       });
     } catch (error) {
+      setStoreRouteMetrics(previous => {
+        const next = { ...previous };
+        measurableOrders.forEach(order => {
+          if (routeMetricsRequests.current[order.id] === requestId) {
+            const key = routeMetricsKey(order);
+            const existing = next[order.id];
+            next[order.id] = existing?.key === key && existing.metrics
+              ? existing
+              : { key, status: 'error' };
+          }
+        });
+        return next;
+      });
       console.error('Não foi possível calcular distância e tempo dos pedidos', error);
     }
   }, [call]);
@@ -442,7 +481,14 @@ export default function AdminPage() {
                       {colOrders.length === 0
                         ? <EmptyState message="Nenhum pedido aqui" />
                         : <div className="space-y-3">
-                            {colOrders.map(o => <OrderCard key={o.id} order={o} metrics={storeRouteMetrics[o.id]} drivers={drivers} onChanged={loadOrders} onOpen={setOpenOrderId} />)}
+                            {colOrders.map(o => {
+                              const entry = storeRouteMetrics[o.id];
+                              const matchesOrder = entry?.key === routeMetricsKey(o);
+                              return <OrderCard key={o.id} order={o}
+                                metrics={matchesOrder ? entry.metrics : undefined}
+                                metricsStatus={matchesOrder ? entry.status : 'loading'}
+                                drivers={drivers} onChanged={loadOrders} onOpen={setOpenOrderId} />;
+                            })}
                           </div>
                       }
                     </div>

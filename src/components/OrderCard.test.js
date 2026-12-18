@@ -43,15 +43,42 @@ test('flags horizontais compartilham alinhamento e tooltip sem alterar o layout 
     const props = { order: base, metrics: { distanceKm: 4.3, durationMinutes: 15 } };
     const horizontal = renderToStaticMarkup(React.createElement(DirectionBadge, { ...props, horizontal: true }));
     assert.match(horizontal, /^<div class="flex gap-2 flex-row flex-wrap items-center">/);
-    assert.match(horizontal, /<\/span><span title="Distância aproximada de rota desde a loja\." class="inline-flex[^"]*">4,3 km<\/span><span class="inline-flex[^"]*">15 min<\/span><\/div>$/);
+    assert.match(horizontal, /<\/span><span title="Distância e tempo estimados para a mesma rota\." class="inline-flex[^"]*">4,3 km<\/span><span class="inline-flex[^"]*">15 min<\/span><\/div>$/);
     const vertical = renderToStaticMarkup(React.createElement(DirectionBadge, props));
     assert.match(vertical, /^<div class="flex gap-2 flex-col items-start">/);
   });
 });
 
+test('mantém distância e tempo como um único par durante carregamento assíncrono', async () => {
+  await withModules(({ DirectionBadge }) => {
+    const order = { ...base, status: 'em_rota', latitude: -7.2, longitude: -35.8 };
+    const render = (metrics, metricsStatus = 'loading') => React.createElement(DirectionBadge, {
+      order, metrics, metricsStatus, showMissingDistance: true, horizontal: true
+    });
+    let renderer;
+    act(() => { renderer = TestRenderer.create(render(undefined)); });
+    const output = () => JSON.stringify(renderer.toJSON());
+
+    assert.match(output(), /Calculando distância/);
+    assert.match(output(), /Calculando tempo/);
+    assert.doesNotMatch(output(), /\d,\d km/);
+
+    act(() => { renderer.update(render({ distanceKm: 4.4 })); });
+    assert.doesNotMatch(output(), /4,4 km/);
+    assert.match(output(), /Calculando tempo/);
+
+    act(() => { renderer.update(render({ distanceKm: 5.6, durationMinutes: 11 }, 'ready')); });
+    assert.match(output(), /5,6 km/);
+    assert.match(output(), /11 min/);
+    assert.doesNotMatch(output(), /4,4 km|Tempo indisponível/);
+    act(() => renderer.unmount());
+  });
+});
+
 test('entregador vê direção, distância e tempo em flags compactas', async () => {
   await withModules(({ AvailableOrderCard, DeliveryCard }) => {
-    const render = (component, order) => renderToStaticMarkup(React.createElement(component, { order }));
+    const render = (component, order, props = {}) =>
+      renderToStaticMarkup(React.createElement(component, { order, ...props }));
     const order = {
       ...base, status: 'em_preparo', latitude: -7.20, longitude: -35.868339,
       delivery_date_time: new Date(Date.now() + 10 * 60 * 1000).toISOString()
@@ -59,11 +86,19 @@ test('entregador vê direção, distância e tempo em flags compactas', async ()
     const available = render(AvailableOrderCard, order);
     assert.match(available, /flex-row flex-wrap/);
     assert.match(available, /Norte/);
-    assert.match(available, /km/);
+    assert.match(available, /Distância indisponível/);
     assert.ok(!available.includes('Direção:'));
     assert.ok(!available.includes('Distância aprox.:'));
     assert.match(available, /Previsão [0-9]+:[0-9]{2}/);
-    assert.match(render(DeliveryCard, order), /flex-row flex-wrap/);
+    assert.match(render(DeliveryCard, { ...order, status: 'em_rota' }), /flex-row flex-wrap/);
+    assert.match(render(DeliveryCard, { ...order, status: 'em_rota' }), /Tempo indisponível/);
+    assert.match(render(DeliveryCard, {
+      ...order,
+      status: 'em_rota'
+    }, {
+      metrics: { distanceKm: 5.6, durationMinutes: 11 },
+      metricsStatus: 'ready'
+    }), /5,6 km.*11 min/);
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: new Date(Date.now() - 60000).toISOString() }), /Atrasado/);
     assert.match(render(AvailableOrderCard, { ...order, status: 'recebido' }), /Aceite da loja/);
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: null }), /Previsão indisponível/);
@@ -324,7 +359,8 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
       order: { ...base, latitude: -7.20, longitude: -35.868339 }, drivers: []
     }));
     assert.match(withCoordinates, /Norte/);
-    assert.match(withCoordinates, /km/);
+    assert.match(withCoordinates, /Distância indisponível/);
+    assert.doesNotMatch(withCoordinates, /[\d,]+ km/);
     assert.ok(!withCoordinates.includes('Direção:'));
     assert.ok(!withCoordinates.includes('Distância aprox.:'));
 

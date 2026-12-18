@@ -1,5 +1,4 @@
 import { getDeliveryDirection } from '../../lib/deliveryDirection.js';
-import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
 import { Badge } from '../lib/ui';
 
 function formatDistance(distanceKm) {
@@ -16,32 +15,25 @@ function formatDuration(durationMinutes) {
 
 export default function DirectionBadge({
   order,
-  currentDistanceKm,
   metrics,
+  metricsStatus,
   showMissingDistance = false,
   horizontal = false
 }) {
   const direction = getDeliveryDirection(order);
-  const approximateDistance = getStoreToOrderDistance(order);
-  const hasCurrentDistance = Number.isFinite(currentDistanceKm);
-  const distanceKm = hasCurrentDistance
-    ? currentDistanceKm
-    : Number.isFinite(metrics?.distanceKm)
-      ? metrics.distanceKm
-      : approximateDistance?.distanceKm;
-  const durationMinutes = Number.isFinite(metrics?.durationMinutes) ? metrics.durationMinutes : null;
-  const distanceColor = distanceKm === undefined
+  const hasRouteMetrics = Number.isFinite(metrics?.distanceKm) && metrics.distanceKm >= 0 &&
+    Number.isFinite(metrics?.durationMinutes) && metrics.durationMinutes >= 0;
+  const distanceKm = hasRouteMetrics ? metrics.distanceKm : null;
+  const durationMinutes = hasRouteMetrics ? metrics.durationMinutes : null;
+  const distanceColor = distanceKm === null
     ? 'gray'
     : distanceKm <= 2
       ? 'green'
       : distanceKm <= 4
         ? 'yellow'
         : 'red';
-  const distanceTitle = hasCurrentDistance
-    ? 'Distância de rota recalculada a partir da última entrega concluída ou da loja.'
-    : Number.isFinite(metrics?.distanceKm)
-      ? 'Distância aproximada de rota desde a loja.'
-      : 'Estimativa em linha reta desde a loja; a rota ainda não foi calculada.';
+  const missingDistanceLabel = metricsStatus === 'loading' ? 'Calculando distância' : 'Distância indisponível';
+  const missingDurationLabel = metricsStatus === 'loading' ? 'Calculando tempo' : 'Tempo indisponível';
 
   return (
     <div className={`flex gap-2 ${horizontal ? 'flex-row flex-wrap items-center' : 'flex-col items-start'}`}>
@@ -50,14 +42,14 @@ export default function DirectionBadge({
           ? <>{direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
           : 'Direção indisponível'}
       </Badge>
-      {distanceKm !== undefined && (
-        <Badge color={distanceColor} title={distanceTitle}>
+      {distanceKm !== null && (
+        <Badge color={distanceColor} title="Distância e tempo estimados para a mesma rota.">
           {formatDistance(distanceKm)}
         </Badge>
       )}
-      {distanceKm === undefined && showMissingDistance && <Badge color="gray">Distância indisponível</Badge>}
+      {!hasRouteMetrics && showMissingDistance && <Badge color="gray">{missingDistanceLabel}</Badge>}
       {durationMinutes !== null && <Badge color="gray">{formatDuration(durationMinutes)}</Badge>}
-      {durationMinutes === null && showMissingDistance && <Badge color="gray">Tempo indisponível</Badge>}
+      {!hasRouteMetrics && showMissingDistance && <Badge color="gray">{missingDurationLabel}</Badge>}
     </div>
   );
 }
