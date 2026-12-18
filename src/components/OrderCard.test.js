@@ -49,25 +49,20 @@ test('flags horizontais compartilham alinhamento e tooltip sem alterar o layout 
   });
 });
 
-test('mantém distância e tempo como um único par durante carregamento assíncrono', async () => {
+test('oculta as badges até a distância e a duração chegarem juntas', async () => {
   await withModules(({ DirectionBadge }) => {
     const order = { ...base, status: 'em_rota', latitude: -7.2, longitude: -35.8 };
-    const render = (metrics, metricsStatus = 'loading') => React.createElement(DirectionBadge, {
-      order, metrics, metricsStatus, showMissingDistance: true, horizontal: true
-    });
+    const render = metrics => React.createElement(DirectionBadge, { order, metrics, horizontal: true });
     let renderer;
     act(() => { renderer = TestRenderer.create(render(undefined)); });
     const output = () => JSON.stringify(renderer.toJSON());
 
-    assert.match(output(), /Calculando distância/);
-    assert.match(output(), /Calculando tempo/);
-    assert.doesNotMatch(output(), /\d,\d km/);
+    assert.doesNotMatch(output(), /km|min|Calculando|indisponível/);
 
     act(() => { renderer.update(render({ distanceKm: 4.4 })); });
-    assert.doesNotMatch(output(), /4,4 km/);
-    assert.match(output(), /Calculando tempo/);
+    assert.doesNotMatch(output(), /4,4 km|Calculando|indisponível/);
 
-    act(() => { renderer.update(render({ distanceKm: 5.6, durationMinutes: 11 }, 'ready')); });
+    act(() => { renderer.update(render({ distanceKm: 5.6, durationMinutes: 11 })); });
     assert.match(output(), /5,6 km/);
     assert.match(output(), /11 min/);
     assert.doesNotMatch(output(), /4,4 km|Tempo indisponível/);
@@ -86,18 +81,18 @@ test('entregador vê direção, distância e tempo em flags compactas', async ()
     const available = render(AvailableOrderCard, order);
     assert.match(available, /flex-row flex-wrap/);
     assert.match(available, /Norte/);
-    assert.match(available, /Distância indisponível/);
+    assert.doesNotMatch(available, /Distância indisponível|Tempo indisponível|Calculando/);
+    assert.doesNotMatch(available, /[\d,]+ km|\d+ min/);
     assert.ok(!available.includes('Direção:'));
     assert.ok(!available.includes('Distância aprox.:'));
     assert.match(available, /Previsão [0-9]+:[0-9]{2}/);
     assert.match(render(DeliveryCard, { ...order, status: 'em_rota' }), /flex-row flex-wrap/);
-    assert.match(render(DeliveryCard, { ...order, status: 'em_rota' }), /Tempo indisponível/);
+    assert.doesNotMatch(render(DeliveryCard, { ...order, status: 'em_rota' }), /Tempo indisponível|Calculando/);
     assert.match(render(DeliveryCard, {
       ...order,
       status: 'em_rota'
     }, {
       metrics: { distanceKm: 5.6, durationMinutes: 11 },
-      metricsStatus: 'ready'
     }), /5,6 km.*11 min/);
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: new Date(Date.now() - 60000).toISOString() }), /Atrasado/);
     assert.match(render(AvailableOrderCard, { ...order, status: 'recebido' }), /Aceite da loja/);
@@ -346,9 +341,8 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     assert.ok(html.includes('Nicolas D.'));
     assert.ok(html.includes('Centro · 2 itens'));
     assert.ok(html.indexOf('Direção indisponível') < html.indexOf('Centro · 2 itens'));
-    assert.match(html, /flex-row flex-wrap[^"]*">.*Direção indisponível.*Distância indisponível.*Tempo indisponível/);
-    assert.ok(html.includes('Distância indisponível'));
-    assert.ok(html.includes('Tempo indisponível'));
+    assert.match(html, /flex-row flex-wrap/);
+    assert.doesNotMatch(html, /Distância indisponível|Tempo indisponível|Calculando/);
     assert.ok(html.includes('Aguardando entregador'));
     assert.ok(html.includes('>Aceitar<'));
     assert.ok(!html.includes('Cancelar pedido'));
@@ -359,7 +353,7 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
       order: { ...base, latitude: -7.20, longitude: -35.868339 }, drivers: []
     }));
     assert.match(withCoordinates, /Norte/);
-    assert.match(withCoordinates, /Distância indisponível/);
+    assert.doesNotMatch(withCoordinates, /Distância indisponível/);
     assert.doesNotMatch(withCoordinates, /[\d,]+ km/);
     assert.ok(!withCoordinates.includes('Direção:'));
     assert.ok(!withCoordinates.includes('Distância aprox.:'));

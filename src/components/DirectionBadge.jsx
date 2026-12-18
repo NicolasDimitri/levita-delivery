@@ -16,8 +16,6 @@ function formatDuration(durationMinutes) {
 export default function DirectionBadge({
   order,
   metrics,
-  metricsStatus,
-  showMissingDistance = false,
   horizontal = false
 }) {
   const direction = getDeliveryDirection(order);
@@ -32,9 +30,6 @@ export default function DirectionBadge({
       : distanceKm <= 4
         ? 'yellow'
         : 'red';
-  const missingDistanceLabel = metricsStatus === 'loading' ? 'Calculando distância' : 'Distância indisponível';
-  const missingDurationLabel = metricsStatus === 'loading' ? 'Calculando tempo' : 'Tempo indisponível';
-
   return (
     <div className={`flex gap-2 ${horizontal ? 'flex-row flex-wrap items-center' : 'flex-col items-start'}`}>
       <Badge color={direction?.color || 'gray'}>
@@ -47,9 +42,7 @@ export default function DirectionBadge({
           {formatDistance(distanceKm)}
         </Badge>
       )}
-      {!hasRouteMetrics && showMissingDistance && <Badge color="gray">{missingDistanceLabel}</Badge>}
       {durationMinutes !== null && <Badge color="gray">{formatDuration(durationMinutes)}</Badge>}
-      {!hasRouteMetrics && showMissingDistance && <Badge color="gray">{missingDurationLabel}</Badge>}
     </div>
   );
 }

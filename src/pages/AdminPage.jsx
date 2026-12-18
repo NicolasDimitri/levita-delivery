@@ -89,8 +89,8 @@ export default function AdminPage() {
       orders.forEach(order => {
         const key = routeMetricsKey(order);
         const existing = next[order.id];
-        if (key && existing?.key === key && existing.status === 'ready' && existing.metrics) return;
-        next[order.id] = { key, status: key ? 'loading' : 'error' };
+        if (key && existing?.key === key && existing.metrics) return;
+        next[order.id] = { key };
       });
       return next;
     });
@@ -108,10 +108,10 @@ export default function AdminPage() {
             const key = routeMetricsKey(order);
             const existing = next[order.id];
             next[order.id] = metric
-              ? { key, status: 'ready', metrics: metric }
+              ? { key, metrics: metric }
               : existing?.key === key && existing.metrics
                 ? existing
-                : { key, status: 'error' };
+                : { key };
           }
         });
         return next;
@@ -125,12 +125,12 @@ export default function AdminPage() {
             const existing = next[order.id];
             next[order.id] = existing?.key === key && existing.metrics
               ? existing
-              : { key, status: 'error' };
+              : { key };
           }
         });
         return next;
       });
-      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+      console.error('Não foi possível carregar métricas de rota dos pedidos', error);
     }
   }, [call]);
 
@@ -486,7 +486,6 @@ export default function AdminPage() {
                               const matchesOrder = entry?.key === routeMetricsKey(o);
                               return <OrderCard key={o.id} order={o}
                                 metrics={matchesOrder ? entry.metrics : undefined}
-                                metricsStatus={matchesOrder ? entry.status : 'loading'}
                                 drivers={drivers} onChanged={loadOrders} onOpen={setOpenOrderId} />;
                             })}
                           </div>

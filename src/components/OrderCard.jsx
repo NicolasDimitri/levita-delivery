@@ -10,7 +10,7 @@ import DirectionBadge from './DirectionBadge';
 
 export { ORDER_STATUS };
 
-export default function OrderCard({ order, drivers = [], onChanged, onOpen, metrics, metricsStatus }) {
+export default function OrderCard({ order, drivers = [], onChanged, onOpen, metrics }) {
   const { call } = useApi();
   const [loadingKey, setLoadingKey] = useState(null);
   const [error, setError] = useState('');
@@ -48,8 +48,7 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen, metr
           : !active && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${order.status === 'cancelado' ? BADGE_TONES.late : order.status === 'entregue' ? BADGE_TONES.online : BADGE_TONES.neutral}`}>{status.label}</span>}
       </div>
       <div className="mt-2">
-        <DirectionBadge order={order} metrics={metrics} metricsStatus={metricsStatus}
-          showMissingDistance={active} horizontal />
+        <DirectionBadge order={order} metrics={metrics} horizontal />
       </div>
       <p className="mt-1 truncate text-sm text-[#5F6368]">
         {order.neighborhood || 'Bairro não informado'} · {items} {items === 1 ? 'item' : 'itens'}

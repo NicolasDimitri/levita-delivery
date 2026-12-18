@@ -8,7 +8,7 @@ import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
 import DriverOrderDetails from './DriverOrderDetails';
 
-export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, metrics, metricsStatus }) {
+export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, metrics }) {
   const [copied, setCopied] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
   const [storedCodeCredential, setStoredCodeCredential] = useState(null);
@@ -128,8 +128,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
         </div>
       </div>
 
-      <DirectionBadge order={order} metrics={metrics} metricsStatus={metricsStatus}
-        showMissingDistance={order.status === 'em_rota'} horizontal />
+      <DirectionBadge order={order} metrics={metrics} horizontal />
 
       <div className="mb-3 grid grid-cols-2 gap-2">
         {order.delivery_date_time && Number.isFinite(new Date(order.delivery_date_time).getTime())

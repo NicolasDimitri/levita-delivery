@@ -89,8 +89,8 @@ export default function DriverPage() {
       orders.forEach(order => {
         const key = routeMetricsKey(order);
         const existing = next[order.id];
-        if (key && existing?.key === key && existing.status === 'ready' && existing.metrics) return;
-        next[order.id] = { key, status: key ? 'loading' : 'error' };
+        if (key && existing?.key === key && existing.metrics) return;
+        next[order.id] = { key };
       });
       return next;
     });
@@ -108,10 +108,10 @@ export default function DriverPage() {
             const key = routeMetricsKey(order);
             const existing = next[order.id];
             next[order.id] = metric
-              ? { key, status: 'ready', metrics: metric }
+              ? { key, metrics: metric }
               : existing?.key === key && existing.metrics
                 ? existing
-                : { key, status: 'error' };
+                : { key };
           }
         });
         return next;
@@ -125,12 +125,12 @@ export default function DriverPage() {
             const existing = next[order.id];
             next[order.id] = existing?.key === key && existing.metrics
               ? existing
-              : { key, status: 'error' };
+              : { key };
           }
         });
         return next;
       });
-      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+      console.error('Não foi possível carregar métricas de rota dos pedidos', error);
     }
   }, [call]);
 
@@ -312,9 +312,6 @@ export default function DriverPage() {
   const routeOrders = orders.filter((order) => order.status === 'em_rota');
   const routeOrderKey = routeMetricsKey;
   const routeDistanceSignature = routeOrders.map(order => `${order.id}:${routeOrderKey(order)}`).join('|');
-  const currentRouteMetrics = routeDistanceResult?.signature === routeDistanceSignature
-    ? routeDistanceResult.metrics
-    : {};
   const planValid = routePlan && routeOrders.every(order => routePlan.keys[order.id] === routeOrderKey(order));
   const orderedRouteOrders = planValid
     ? [...routeOrders].sort((a, b) => routePlan.ids.indexOf(a.id) - routePlan.ids.indexOf(b.id))
@@ -472,8 +469,6 @@ export default function DriverPage() {
                     order={order}
                     metrics={storeRouteMetrics[order.id]?.key === routeMetricsKey(order)
                       ? storeRouteMetrics[order.id]?.metrics : undefined}
-                    metricsStatus={storeRouteMetrics[order.id]?.key === routeMetricsKey(order)
-                      ? storeRouteMetrics[order.id]?.status : routeMetricsKey(order) ? 'loading' : 'error'}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -548,11 +543,8 @@ export default function DriverPage() {
                   key={o.id}
                   order={o}
                   navigationApp={navigationApp}
-                  metrics={currentRouteMetrics[o.id] ||
-                    (storeRouteMetrics[o.id]?.key === routeOrderKey(o) ? storeRouteMetrics[o.id]?.metrics : undefined)}
-                  metricsStatus={currentRouteMetrics[o.id] ? 'ready' :
-                    (storeRouteMetrics[o.id]?.key === routeOrderKey(o)
-                      ? storeRouteMetrics[o.id]?.status : routeOrderKey(o) ? 'loading' : 'error')}
+                  metrics={storeRouteMetrics[o.id]?.key === routeOrderKey(o)
+                    ? storeRouteMetrics[o.id]?.metrics : undefined}
                   onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}

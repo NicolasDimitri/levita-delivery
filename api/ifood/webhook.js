@@ -11,10 +11,23 @@ import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { getOrderDetails, classifyPayment } from '../../lib/ifood.js';
 import { getDeliveryCoordinates, getPreviousRouteCorrection } from '../../lib/deliveryAddress.js';
 import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
+import { ensureStoreMetrics } from '../../lib/storeRouteMetrics.js';
 
 export const config = {
   api: { bodyParser: false }
 };
+
+async function cacheOrderRouteMetrics(order, event) {
+  try {
+    await ensureStoreMetrics(supabaseAdmin, [order], process.env.ORS_API_KEY);
+  } catch (error) {
+    console.error('Não foi possível salvar as métricas de rota do pedido', {
+      eventId: event.id,
+      orderId: order.id,
+      error: error.message
+    });
+  }
+}
 
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
@@ -279,7 +292,7 @@ async function handleReadyToPickup(event) {
 async function handlePlaced(event) {
   const { data: existingOrder, error: existingOrderError } = await supabaseAdmin
     .from('orders')
-    .select('id')
+    .select('id, latitude, longitude, route_latitude, route_longitude')
     .eq('ifood_order_id', event.orderId)
     .maybeSingle();
   if (existingOrderError) throw existingOrderError;
@@ -289,6 +302,7 @@ async function handlePlaced(event) {
       orderId: event.orderId,
       localOrderId: existingOrder.id
     });
+    await cacheOrderRouteMetrics(existingOrder, event);
     await syncOrderSubtotalForOrder(event);
     return;
   }
@@ -368,6 +382,8 @@ async function handlePlaced(event) {
     });
     throw error;
   }
+
+  await cacheOrderRouteMetrics(insertedOrder, event);
 
   let savedSubtotal = insertedOrder.subtotal;
   if (savedSubtotal == null) {

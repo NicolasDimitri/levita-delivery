@@ -7,7 +7,7 @@ import { BADGE_TONES, getTimeBadge } from '../lib/orderView';
 import { useNow } from '../lib/useNow';
 import DriverOrderDetails from './DriverOrderDetails';
 
-export default function AvailableOrderCard({ order, metrics, metricsStatus, onAccepted }) {
+export default function AvailableOrderCard({ order, metrics, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -59,8 +59,7 @@ export default function AvailableOrderCard({ order, metrics, metricsStatus, onAc
         </div>
       </div>
 
-      <DirectionBadge order={order} metrics={metrics} metricsStatus={metricsStatus}
-        showMissingDistance horizontal />
+      <DirectionBadge order={order} metrics={metrics} horizontal />
 
       <ErrorMsg message={error} />
       <Button
