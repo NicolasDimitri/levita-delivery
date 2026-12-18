@@ -69,6 +69,8 @@ export default function DriverPage() {
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const balanceRequest = useRef(0);
   const routeMetricsRequest = useRef(0);
+  const ordersRequest = useRef(0);
+  const availableOrdersRequest = useRef(0);
 
   const loadPendingConfirmations = useCallback(async () => {
     try {
@@ -103,13 +105,16 @@ export default function DriverPage() {
   }, [call]);
 
   const loadOrders = useCallback(async () => {
+    const requestId = ++ordersRequest.current;
     const { data, error } = await supabase
       .from('orders')
       .select('*, order_items(*)')
       .eq('driver_id', session.user.id)
       .in('status', ['recebido', 'em_preparo', 'pronto', 'em_rota'])
       .order('assigned_at', { ascending: true });
+    if (requestId !== ordersRequest.current) return;
     if (error) {
+      console.error('Não foi possível carregar as entregas do entregador', error);
       setOrdersError('Não foi possível carregar suas entregas. Atualize a página ou tente novamente.');
       setLoading(false);
       return;
@@ -121,10 +126,12 @@ export default function DriverPage() {
   }, [session, loadStoreRouteMetrics]);
 
   const loadAvailableOrders = useCallback(async () => {
+    const requestId = ++availableOrdersRequest.current;
     const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
       supabase.rpc('get_available_delivery_orders'),
       supabase.rpc('get_available_order_metadata')
     ]);
+    if (requestId !== availableOrdersRequest.current) return;
     if (error || directionsError) {
       console.error('Não foi possível carregar os pedidos disponíveis', error || directionsError);
       setAvailableOrdersError('Não foi possível carregar os pedidos disponíveis. Atualize a página ou tente novamente.');
@@ -217,9 +224,20 @@ export default function DriverPage() {
         { event: '*', schema: 'public', table: 'driver_balance_adjustments', filter: `driver_id=eq.${session.user.id}` },
         () => loadBalance()
       )
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'driver_order_notifications', filter: `driver_id=eq.${session.user.id}` },
+        () => {
+          loadOrders();
+          loadAvailableOrders();
+        }
+      )
       .subscribe((status, error) => {
         const connected = status === 'SUBSCRIBED';
         setRealtimeConnected(connected);
+        if (connected) {
+          loadOrders();
+          loadAvailableOrders();
+        }
         if (error || ['CHANNEL_ERROR', 'TIMED_OUT'].includes(status)) {
           console.error('Realtime de entregas indisponível; sincronização periódica continuará ativa', {
             status,
@@ -228,6 +246,8 @@ export default function DriverPage() {
         }
       });
     return () => {
+      ordersRequest.current++;
+      availableOrdersRequest.current++;
       setRealtimeConnected(false);
       supabase.removeChannel(channel);
     };
