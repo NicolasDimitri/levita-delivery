@@ -15,7 +15,8 @@ async function withModules(fn) {
       OrderCard: (await server.ssrLoadModule('/src/components/OrderCard.jsx')).default,
       OrderDetails: (await server.ssrLoadModule('/src/components/OrderDetails.jsx')).default,
       AvailableOrderCard: (await server.ssrLoadModule('/src/components/AvailableOrderCard.jsx')).default,
-      DeliveryCard: (await server.ssrLoadModule('/src/components/DeliveryCard.jsx')).default
+      DeliveryCard: (await server.ssrLoadModule('/src/components/DeliveryCard.jsx')).default,
+      DirectionBadge: (await server.ssrLoadModule('/src/components/DirectionBadge.jsx')).default
     });
 
   } finally {
@@ -33,6 +34,17 @@ const base = {
   created_at: new Date().toISOString(),
   order_items: [{ id: 'i1', quantity: 2, name: 'Pizza' }]
 };
+
+test('flags horizontais compartilham alinhamento e tooltip sem alterar o layout vertical', async () => {
+  await withModules(({ DirectionBadge }) => {
+    const props = { order: base, metrics: { distanceKm: 4.3, durationMinutes: 15 } };
+    const horizontal = renderToStaticMarkup(React.createElement(DirectionBadge, { ...props, horizontal: true }));
+    assert.match(horizontal, /^<div class="flex gap-2 flex-row flex-wrap items-center">/);
+    assert.match(horizontal, /<\/span><span title="Distância aproximada de rota desde a loja\." class="inline-flex[^"]*">4,3 km<\/span><span class="inline-flex[^"]*">15 min<\/span><\/div>$/);
+    const vertical = renderToStaticMarkup(React.createElement(DirectionBadge, props));
+    assert.match(vertical, /^<div class="flex gap-2 flex-col items-start">/);
+  });
+});
 
 test('entregador vê direção, distância e tempo em flags compactas', async () => {
   await withModules(({ AvailableOrderCard, DeliveryCard }) => {
