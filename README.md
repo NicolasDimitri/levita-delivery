@@ -81,6 +81,8 @@ Na tela do entregador, o ícone de telefone fica no cartão do pedido. A confirm
 
 Após o iFood validar o código, a tela indica a confirmação e aguarda a gravação do pedido, do código do cliente e do repasse. Em caso de falha, use **Tentar novamente**; o código não é reenviado ao iFood. Confirmações pendentes já salvas podem ser retomadas na tela de entregas. Uma interrupção antes da primeira gravação pode deixar o resultado incerto; nesse caso, confira a situação com o suporte antes de reenviar o código.
 
+O acesso cifrado ao código salvo é renovado enquanto a confirmação está aberta. Caso expire sem renovação, use **Atualizar código salvo** ou digite o código. Se o resultado for incerto, **Sair sem confirmar** não conclui a entrega.
+
 ### 2.4 Pegar um token de acesso (app Centralizado usa client_credentials)
 
 ⚠️ Correção importante: o fluxo de `userCode` (autorização manual por loja) é exclusivo de apps **Distribuído**. Como nosso app é **Centralizado**, ele não suporta esse grant type — só `client_credentials`. Não tente usar `/oauth/userCode` com esse client_id, vai dar erro "Grant type not authorized for client".
