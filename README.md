@@ -79,6 +79,10 @@ O widget oficial é exibido inicialmente no painel de pedidos do administrador e
 
 Na tela do entregador, o ícone de telefone fica no cartão do pedido. A confirmação de entrega mostra uma mensagem após a validação do código; antes de despachar, um aviso lembra o troco ou a maquininha quando houver pagamentos pendentes nos pedidos ativos.
 
+Após o iFood validar o código, a tela indica a confirmação e aguarda a gravação do pedido, do código do cliente e do repasse. Em caso de falha, use **Tentar novamente**; o código não é reenviado ao iFood. Confirmações pendentes já salvas podem ser retomadas na tela de entregas. Uma interrupção antes da primeira gravação pode deixar o resultado incerto; nesse caso, confira a situação com o suporte antes de reenviar o código.
+
+O acesso cifrado ao código salvo é renovado enquanto a confirmação está aberta. Caso expire sem renovação, use **Atualizar código salvo** ou digite o código. Se o resultado for incerto, **Sair sem confirmar** não conclui a entrega.
+
 ### 2.4 Pegar um token de acesso (app Centralizado usa client_credentials)
 
 ⚠️ Correção importante: o fluxo de `userCode` (autorização manual por loja) é exclusivo de apps **Distribuído**. Como nosso app é **Centralizado**, ele não suporta esse grant type — só `client_credentials`. Não tente usar `/oauth/userCode` com esse client_id, vai dar erro "Grant type not authorized for client".
@@ -134,10 +138,13 @@ No painel administrativo, abra **Gestão da loja** para operar a loja de teste e
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `IFOOD_CLIENT_ID`
    - `IFOOD_CLIENT_SECRET`
+   - `DELIVERY_CONFIRMATION_SECRET` (chave exclusiva, secreta, de 64 caracteres hexadecimais aleatórios)
    - `IFOOD_MERCHANT_IDS`
    - `ORS_API_KEY` (chave privada do openrouteservice, somente no servidor)
 4. Clique em **Deploy**
 5. Depois do primeiro deploy, volte no passo **2.3** e configure a URL do webhook com o domínio que a Vercel te deu
+
+Antes de publicar a confirmação de entrega, aplique `supabase/migration_delivery_confirmation_progress.sql` ao banco de cada ambiente e configure `DELIVERY_CONFIRMATION_SECRET` apenas no servidor correspondente. Mantenha a chave estável entre execuções: a troca impede a leitura dos comprovantes pendentes cifrados com a chave anterior.
 
 ---
 
