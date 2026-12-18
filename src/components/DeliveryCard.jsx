@@ -1,17 +1,19 @@
 // src/components/DeliveryCard.jsx
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import PaymentBadge from './PaymentBadge';
 import CountdownTimer from './CountdownTimer';
 import { buildWazeDestinationUrl, getGoogleMapsDestination, getOrderCopyAddress } from '../../lib/deliveryAddress';
 import { useApi } from '../lib/useApi';
-import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
+import DriverOrderDetails from './DriverOrderDetails';
 
 export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, currentDistanceKm, metrics }) {
   const [copied, setCopied] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
   const [storedCodeCredential, setStoredCodeCredential] = useState(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const openerRef = useRef(null);
   const { call } = useApi();
 
   useEffect(() => {
@@ -91,11 +93,15 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
   });
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <article className="relative rounded-2xl border border-slate-200 bg-white p-5 shadow-sm focus-within:ring-2 focus-within:ring-blue-700">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
           {order.display_id && <p className="mb-2 text-xs text-slate-500">Pedido #{order.display_id}</p>}
-          <p className="text-base font-bold text-slate-900">{order.customer_name}</p>
+          <button type="button" ref={openerRef} onClick={() => setDetailsOpen(true)}
+            aria-label={`Abrir detalhes do pedido ${order.display_id ? `#${order.display_id}` : order.id}`}
+            className="text-left text-base font-bold text-slate-900 after:absolute after:inset-0 after:rounded-2xl focus:outline-none">
+            {order.customer_name}
+          </button>
           <p className="whitespace-pre-line text-sm text-gray-600">
             {navigationAddress || 'Endereço não informado'}
           </p>
@@ -118,7 +124,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
               Código salvo
             </span>
           )}
-          <CallCustomer order={order} />
+          <div className="relative z-10"><CallCustomer order={order} /></div>
         </div>
       </div>
 
@@ -141,24 +147,8 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
         )}
       </div>
 
-      <details className="mb-3 text-sm text-gray-600">
-        <summary className="cursor-pointer font-semibold text-slate-700">Ver mais detalhes</summary>
-        <div className="mt-2 space-y-1">
-          {order.route_label && shortAddress && <p>{shortAddress}</p>}
-          {(order.city || order.state || order.postal_code) && <p>{[order.city, order.state, order.postal_code && `CEP ${order.postal_code}`].filter(Boolean).join(' · ')}</p>}
-          {order.complement && <p>Complemento: {order.complement}</p>}
-          {order.reference && <p>Referência: {order.reference}</p>}
-          <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} className="mt-2" />
-          {order.order_items?.length > 0 && (
-            <ul className="space-y-0.5">
-              {order.order_items.map((item) => <li key={item.id}>{item.quantity}x {item.name}</li>)}
-            </ul>
-          )}
-        </div>
-      </details>
-
       {order.status === 'em_rota' && (
-        <div className="space-y-2">
+        <div className="relative z-10 space-y-2">
           {navigationApp === 'waze' && (
             destination
               ? (
@@ -193,6 +183,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
           </div>
         </div>
       )}
-    </div>
+      {detailsOpen && <DriverOrderDetails order={order} openerRef={openerRef} onClose={() => setDetailsOpen(false)} />}
+    </article>
   );
 }

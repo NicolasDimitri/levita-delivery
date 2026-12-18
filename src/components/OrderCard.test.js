@@ -171,6 +171,122 @@ test('cronômetro do entregador atualiza as cores antes do despacho e conta o at
   });
 });
 
+test('cards do entregador abrem detalhes carregados, mantêm ações e devolvem o foco', async () => {
+  await withModules(async ({ AvailableOrderCard, DeliveryCard, supabase }) => {
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    const previousFetch = globalThis.fetch;
+    const originalRpc = supabase.rpc;
+    const originalGetSession = supabase.auth.getSession;
+    const keyHandlers = new Map();
+    let restoredFocus = 0;
+    let modalFocus = 0;
+    const opener = { isConnected: true, focus() { restoredFocus++; } };
+    const closeButton = { offsetParent: {}, focus() { modalFocus++; } };
+    const panel = {
+      querySelector() { return closeButton; },
+      querySelectorAll() { return [closeButton]; },
+      contains(element) { return element === closeButton; },
+      focus() {}
+    };
+    globalThis.document = {
+      activeElement: opener,
+      body: { style: { overflow: 'auto' } },
+      addEventListener(name, handler) { keyHandlers.set(name, handler); },
+      removeEventListener(name) { keyHandlers.delete(name); }
+    };
+    globalThis.window = { setInterval() { return 1; }, clearInterval() {} };
+    let apiCalls = 0;
+    let acceptCalls = 0;
+    supabase.auth.getSession = async () => ({ data: { session: { access_token: 'test-token' } } });
+    supabase.rpc = async (name, args) => {
+      assert.equal(name, 'accept_delivery_order');
+      assert.deepEqual(args, { p_order_id: base.id });
+      acceptCalls++;
+      return { error: null };
+    };
+    globalThis.fetch = async () => { apiCalls++; return Response.json({ hasStoredCode: false }); };
+    const createNodeMock = element => {
+      if (element.props.role === 'dialog') return panel;
+      if (element.props['aria-label']?.startsWith('Abrir detalhes do pedido')) return opener;
+      return null;
+    };
+    const order = {
+      ...base, status: 'em_rota', street: 'Rua A', street_number: '10', neighborhood: 'Centro',
+      city: 'Campina Grande', state: 'PB', postal_code: '58000', complement: 'Sala 1',
+      reference: 'Próximo à praça', manual_navigation_address: 'Local corrigido',
+      benefits_value: 5, benefits_raw: []
+    };
+    let renderer;
+    let confirmed = 0;
+    let accepted = 0;
+    const findButton = label => renderer.root.findAllByType('button')
+      .find(button => button.props['aria-label'] === label || button.children.includes(label));
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(DeliveryCard, {
+          order, navigationApp: 'waze', onConfirmDelivery() { confirmed++; }
+        }), { createNodeMock });
+      });
+      const beforeOpen = apiCalls;
+      assert.ok(findButton('Confirmar entrega'));
+      assert.ok(renderer.root.findAllByType('a').some(link => link.children.includes('Iniciar rota')));
+      assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Ver mais detalhes/);
+      await act(async () => findButton('Abrir detalhes do pedido #4640').props.onClick());
+      assert.equal(apiCalls, beforeOpen);
+      assert.equal(renderer.root.findByProps({ role: 'dialog' }).props['aria-modal'], 'true');
+      const detail = JSON.stringify(renderer.toJSON());
+      for (const text of ['Local corrigido', 'Rua A, 10', 'Campina Grande', 'Sala 1', 'Próximo à praça', 'Pizza', 'Total de descontos']) {
+        assert.ok(detail.includes(text), text);
+      }
+      assert.equal(renderer.root.findAllByType('li')[0].children.join(''), '2x Pizza');
+      assert.equal(document.body.style.overflow, 'hidden');
+      assert.equal(modalFocus, 1);
+      let prevented = false;
+      keyHandlers.get('keydown')({ key: 'Tab', shiftKey: false, preventDefault() { prevented = true; } });
+      assert.equal(prevented, true);
+      await act(async () => keyHandlers.get('keydown')({ key: 'Escape', stopPropagation() {} }));
+      assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
+      assert.equal(document.body.style.overflow, 'auto');
+      assert.equal(restoredFocus, 1);
+      await act(async () => findButton('Telefone indisponível ou expirado. Use o chat do iFood.').props.onClick());
+      assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
+      await act(async () => findButton('Confirmar entrega').props.onClick());
+      assert.equal(confirmed, 1);
+      assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
+      await act(async () => findButton('Abrir detalhes do pedido #4640').props.onClick());
+      await act(async () => renderer.update(React.createElement(DeliveryCard, {
+        order: { ...order, complement: 'Sala 2' }, navigationApp: 'waze', onConfirmDelivery() { confirmed++; }
+      })));
+      assert.match(JSON.stringify(renderer.toJSON()), /Sala 2/);
+      const backdrop = renderer.root.findAll(node => typeof node.props.onMouseDown === 'function')[0];
+      await act(async () => backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop }));
+      assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
+      await act(async () => renderer.unmount());
+
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(AvailableOrderCard, {
+          order, onAccepted() { accepted++; }
+        }), { createNodeMock });
+      });
+      await act(async () => findButton('Abrir detalhes do pedido #4640').props.onClick());
+      assert.match(JSON.stringify(renderer.toJSON()), /Pizza/);
+      await act(async () => findButton('Fechar detalhes do pedido').props.onClick());
+      await act(async () => findButton('Aceitar entrega').props.onClick());
+      assert.equal(acceptCalls, 1);
+      assert.equal(accepted, 1);
+      assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
+    } finally {
+      if (renderer) await act(async () => renderer.unmount());
+      supabase.rpc = originalRpc;
+      supabase.auth.getSession = originalGetSession;
+      globalThis.document = previousDocument;
+      globalThis.window = previousWindow;
+      globalThis.fetch = previousFetch;
+    }
+  });
+});
+
 test('detalhes permitem atribuição e exibem histórico pré-carregado; finalizados têm cores distintas', async () => {
   await withModules(({ OrderCard, OrderDetails }) => {
     const renderDetail = order => renderToStaticMarkup(React.createElement(OrderDetails, { order, drivers: [], onClose() {} }));

@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ORDER_STATUS } from '../lib/constants';
 import { Button, Badge, ErrorMsg } from '../lib/ui';
 import { supabase } from '../supabaseClient';
 import DirectionBadge from './DirectionBadge';
 import { BADGE_TONES, getTimeBadge } from '../lib/orderView';
 import { useNow } from '../lib/useNow';
+import DriverOrderDetails from './DriverOrderDetails';
 
 export default function AvailableOrderCard({ order, metrics, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const openerRef = useRef(null);
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
   const now = useNow();
   const timeBadge = order.status === 'recebido' && !order.created_at
@@ -35,10 +38,14 @@ export default function AvailableOrderCard({ order, metrics, onAccepted }) {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+    <article className="relative space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm focus-within:ring-2 focus-within:ring-blue-700">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate font-semibold text-sm text-gray-800">{order.customer_name}</p>
+          <button type="button" ref={openerRef} onClick={() => setDetailsOpen(true)}
+            aria-label={`Abrir detalhes do pedido ${order.display_id ? `#${order.display_id}` : order.id}`}
+            className="truncate text-left font-semibold text-sm text-gray-800 after:absolute after:inset-0 after:rounded-xl focus:outline-none">
+            {order.customer_name}
+          </button>
           <p className="text-sm text-gray-600">
             {[order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ') || 'Endereço indisponível'}
           </p>
@@ -54,25 +61,17 @@ export default function AvailableOrderCard({ order, metrics, onAccepted }) {
 
       <DirectionBadge order={order} metrics={metrics} horizontal />
 
-      {order.order_items?.length > 0 && (
-        <details className="text-xs text-gray-600">
-          <summary className="cursor-pointer font-semibold text-slate-700">Ver mais detalhes</summary>
-          <ul className="mt-2 space-y-0.5">
-            {order.order_items.map((item) => <li key={item.id}>{item.quantity}x {item.name}</li>)}
-          </ul>
-        </details>
-      )}
-
       <ErrorMsg message={error} />
       <Button
         variant="primary"
         size="lg"
         onClick={acceptOrder}
         disabled={accepting}
-        className="w-full"
+        className="relative z-10 w-full"
       >
         {accepting ? 'Aceitando...' : 'Aceitar entrega'}
       </Button>
-    </div>
+      {detailsOpen && <DriverOrderDetails order={order} openerRef={openerRef} onClose={() => setDetailsOpen(false)} />}
+    </article>
   );
 }
