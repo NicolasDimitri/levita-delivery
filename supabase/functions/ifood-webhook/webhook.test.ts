@@ -15,6 +15,7 @@ let simulateConcluded = false;
 let simulateVerification = false;
 let routeRequest: unknown;
 let savedEarnings: unknown;
+let cachedRoute: unknown = null;
 let calls: string[] = [];
 
 globalThis.fetch = (input, init) => {
@@ -64,6 +65,9 @@ globalThis.fetch = (input, init) => {
     if (init?.method === 'GET') return Promise.resolve(Response.json({ id: 'history-1', valor_entrega: null }));
     if (init?.method === 'PATCH') savedEarnings = JSON.parse(String(init.body));
     return Promise.resolve(new Response(null, { status: 201 }));
+  }
+  if ((simulateConcluded || simulateVerification) && url.pathname.endsWith('/order_store_route_metrics')) {
+    return Promise.resolve(Response.json(cachedRoute));
   }
   if (simulatePlaced && url.pathname.endsWith('/orders')) {
     if (init?.method === 'GET') return Promise.resolve(Response.json(null));
@@ -190,6 +194,7 @@ Deno.test('confirmation uses coordinates returned by the completed order update'
         return { json: (body: unknown) => body };
       }
     });
+
     assert(responseStatus === 200, 'Confirmation must succeed');
     assert(JSON.stringify(routeRequest) === JSON.stringify({
       coordinates: [[-35.868339, -7.224483], [-35.88, -7.24]],
@@ -198,5 +203,28 @@ Deno.test('confirmation uses coordinates returned by the completed order update'
     assert((savedEarnings as { valor_entrega?: number })?.valor_entrega === 6, 'Payout must be saved');
   } finally {
     simulateVerification = false;
+  }
+});
+
+Deno.test('concluded event reuses cached store route for payout', async () => {
+  duplicate = false;
+  simulateConcluded = true;
+  routeRequest = undefined;
+  savedEarnings = undefined;
+  cachedRoute = {
+    origin_latitude: -7.224483, origin_longitude: -35.868339,
+    destination_latitude: -7.24, destination_longitude: -35.88,
+    matrix_distance_meters: 4300, shortest_distance_meters: 2500.1, shortest_duration_seconds: 900
+  };
+  try {
+    const body = JSON.stringify({ id: 'event-4', code: 'CONCLUDED', orderId: 'order-1' });
+    const response = await adaptWebhookRequest(request(body), handler);
+    assert(response.status === 202, 'The concluded event must be accepted');
+    assert(routeRequest === undefined, 'Payout must not request ORS again');
+    assert((savedEarnings as { route_distance_meters?: number })?.route_distance_meters === 2500.1,
+      'Payout must use the cached shortest distance');
+  } finally {
+    cachedRoute = null;
+    simulateConcluded = false;
   }
 });
