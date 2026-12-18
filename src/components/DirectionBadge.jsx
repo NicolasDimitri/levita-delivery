@@ -13,7 +13,7 @@ function formatDuration(durationMinutes) {
   return remaining ? `${hours} h ${remaining} min` : `${hours} h`;
 }
 
-export default function DirectionBadge({ order, currentDistanceKm, metrics }) {
+export default function DirectionBadge({ order, currentDistanceKm, metrics, showMissingDistance = false, horizontal = false }) {
   const direction = getDeliveryDirection(order);
   const hasCurrentDistance = Number.isFinite(currentDistanceKm);
   const distanceKm = hasCurrentDistance
@@ -36,7 +36,7 @@ export default function DirectionBadge({ order, currentDistanceKm, metrics }) {
     : 'Distância aproximada da rota padrão desde a loja.';
 
   return (
-    <div className="flex flex-row flex-wrap items-center gap-2">
+    <div className={`flex items-start gap-2 ${horizontal ? 'flex-row flex-wrap' : 'flex-col'}`}>
       <Badge color={direction?.color || 'gray'}>
         {direction
           ? <>{direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
@@ -54,6 +54,7 @@ export default function DirectionBadge({ order, currentDistanceKm, metrics }) {
           <Badge color="blue">{formatDuration(durationMinutes)}</Badge>
         </span>
       )}
+      {distanceKm === undefined && showMissingDistance && <Badge color="gray">Distância indisponível</Badge>}
     </div>
   );
 }

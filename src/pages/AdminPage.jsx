@@ -9,6 +9,7 @@ import { ordersForActiveColumn } from '../lib/activeOrders';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
+import OrderDetails from '../components/OrderDetails';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import DeliverySupportToggle from '../components/DeliverySupportToggle';
 import IfoodChatWidget from '../components/IfoodChatWidget';
@@ -31,7 +32,8 @@ export default function AdminPage() {
   const { signOut, profile } = useAuth();
   const { call } = useApi();
   const [tab, setTab] = useState('ativos');
-  const [mobileStatus, setMobileStatus] = useState('recebido');
+  const [mobileStatus, setMobileStatus] = useState('todos');
+  const [openOrderId, setOpenOrderId] = useState(null);
   const [supportStatus, setSupportStatus] = useState(null);
   const [showMore, setShowMore] = useState(false);
   const [orders, setOrders] = useState([]);
@@ -210,14 +212,9 @@ export default function AdminPage() {
         loadOrders();
         loadTodaySummary();
         if (tab === 'finalizados') loadFinalOrders();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, () => {
         loadDriverBalances();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, () => {
-        loadDriverBalances();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'withdrawals' }, () => {
         loadDriverBalances();
       })
       .subscribe((status, error) => {
@@ -353,7 +350,7 @@ export default function AdminPage() {
               <p className="mt-1 text-xs text-gray-500 lg:hidden">{supportStatus === null ? 'Apoio indisponível' : supportStatus ? 'Apoio aberto' : 'Apoio fechado'} · {todaySummary ? todaySummary.count : '—'} hoje</p>
             </div>
             <div className="flex items-center gap-3">
-              <DeliverySupportToggle drivers={drivers} driversLoaded={driversLoaded} onStatusChange={setSupportStatus} />
+              <DeliverySupportToggle drivers={drivers} driversLoaded={driversLoaded} driversError={driversError} onStatusChange={setSupportStatus} />
             </div>
           </div>
         </div>
@@ -383,10 +380,14 @@ export default function AdminPage() {
         {tab === 'ativos' && (
           <>
             <div className="mb-4 flex gap-2 overflow-x-auto pb-2 lg:hidden" aria-label="Filtrar pedidos por status">
+              <button type="button" aria-pressed={mobileStatus === 'todos'} onClick={() => setMobileStatus('todos')}
+                className={`shrink-0 rounded-xl border px-4 py-3 text-sm font-semibold ${mobileStatus === 'todos' ? 'border-[#D93A2B] bg-[#D93A2B] text-white' : 'border-[#E6E3DC] bg-white text-[#1a1b20]'}`}>
+                Todos {orders.length}
+              </button>
               {ACTIVE_COLUMNS.map(col => (
                 <button key={col.status} type="button" aria-pressed={mobileStatus === col.status}
                   onClick={() => setMobileStatus(col.status)}
-                  className={`shrink-0 rounded-xl border px-4 py-3 text-sm font-semibold ${mobileStatus === col.status ? 'border-[#18191d] bg-[#18191d] text-white' : 'border-[#dedbd6] bg-white text-[#1a1b20]'}`}>
+                  className={`shrink-0 rounded-xl border px-4 py-3 text-sm font-semibold ${mobileStatus === col.status ? 'border-[#D93A2B] bg-[#D93A2B] text-white' : 'border-[#E6E3DC] bg-white text-[#1a1b20]'}`}>
                   {col.status === 'recebido' ? 'Novos' : col.status === 'em_preparo' ? 'Preparo' : col.title} {ordersForActiveColumn(orders, col.status).length}
                 </button>
               ))}
@@ -410,14 +411,14 @@ export default function AdminPage() {
                 {ACTIVE_COLUMNS.map(col => {
                   const colOrders = ordersForActiveColumn(orders, col.status);
                   return (
-                    <div key={col.status} className={`${mobileStatus !== col.status ? 'hidden lg:block' : ''} rounded-2xl lg:bg-[#eeece8] lg:p-3`}>
+                    <div key={col.status} className={`${(mobileStatus === 'todos' ? colOrders.length === 0 : mobileStatus !== col.status) ? 'hidden lg:block' : ''} rounded-2xl lg:bg-[#EFEDE8] lg:p-3`}>
                       <p className="mb-3 hidden px-1 text-xs font-bold uppercase tracking-wide text-[#55575d] lg:block">
                         {col.title} · {colOrders.length}
                       </p>
                       {colOrders.length === 0
                         ? <EmptyState message="Nenhum pedido aqui" />
                         : <div className="space-y-3">
-                            {colOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} metrics={storeRouteMetrics[o.id]} onChanged={loadOrders} />)}
+                            {colOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} metrics={storeRouteMetrics[o.id]} onChanged={loadOrders} onOpen={setOpenOrderId} />)}
                           </div>
                       }
                     </div>
@@ -433,7 +434,7 @@ export default function AdminPage() {
           finalOrders.length === 0
             ? <EmptyState message="Nenhum pedido finalizado ainda." />
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {finalOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} onChanged={loadFinalOrders} />)}
+                {finalOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />)}
               </div>
         )}
 
@@ -558,6 +559,12 @@ export default function AdminPage() {
           </Button>
         </form>
       </Sheet>
+      {(() => {
+        const detailOrder = openOrderId && (orders.find(o => o.id === openOrderId) || finalOrders.find(o => o.id === openOrderId));
+        if (!detailOrder) return null;
+        return <OrderDetails order={detailOrder} drivers={drivers} onClose={() => setOpenOrderId(null)}
+          onChanged={detailOrder.status === 'entregue' || detailOrder.status === 'cancelado' ? loadFinalOrders : loadOrders} />;
+      })()}
     </div>
   );
 }

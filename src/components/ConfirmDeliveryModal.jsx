@@ -28,6 +28,7 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, onClose, on
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [listening, setListening] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
 
   const SpeechRecognitionApi =
     typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -131,6 +132,8 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, onClose, on
         return;
       }
 
+      setConfirmed(true);
+      setLoading(false);
       onConfirmed();
     } catch (err) {
       setError(
@@ -143,11 +146,20 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, onClose, on
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby="confirm-delivery-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-lg">
-        <h2 className="mb-1 text-lg font-semibold">Confirmar entrega</h2>
+        <h2 id="confirm-delivery-title" className="mb-1 text-lg font-semibold">{confirmed ? 'Código confirmado' : 'Confirmar entrega'}</h2>
         <p className="mb-4 text-sm text-gray-500">Pedido de {order.customer_name}</p>
 
+        {confirmed ? (
+          <>
+            <p role="status" className="mb-4 rounded-lg bg-green-50 p-3 text-sm font-semibold text-green-700">
+              Código confirmado. Entrega concluída com sucesso.
+            </p>
+            <button type="button" onClick={onClose} className="w-full rounded-lg bg-green-600 py-2 text-sm font-semibold text-white hover:bg-green-700">Fechar</button>
+          </>
+        ) : (
+          <>
         <div className="mb-3">
           <label className="mb-1 block text-sm font-medium">Código de confirmação do cliente</label>
           <div className="flex items-center gap-2">
@@ -191,7 +203,8 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, onClose, on
         <div className="flex gap-2">
           <button
             onClick={onClose}
-            className="flex-1 rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
+            disabled={loading}
+            className="flex-1 rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-60"
           >
             Cancelar
           </button>
@@ -211,6 +224,8 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, onClose, on
           >
             {loading ? 'Confirmando...' : 'Confirmar entrega sem código'}
           </button>
+        )}
+          </>
         )}
       </div>
     </div>

@@ -3,16 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import DeliveryCard from '../components/DeliveryCard';
+import ConfirmDeliveryModal from '../components/ConfirmDeliveryModal';
 import AvailableOrderCard from '../components/AvailableOrderCard';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
-import IfoodChatWidget from '../components/IfoodChatWidget';
-import NavigationAppPicker from '../components/NavigationAppPicker';
+import DriverMenu from '../components/DriverMenu';
 import NavigationIcon from '../components/NavigationIcon';
 import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
 import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
+import { getDispatchPaymentWarnings } from '../lib/dispatchPaymentWarnings';
 import {
   buildGoogleMapsRouteBatches,
   buildWazeDestinationUrl,
@@ -36,6 +37,8 @@ export default function DriverPage() {
   const { signOut, profile, session } = useAuth();
   const { call } = useApi();
   const [tab, setTab] = useState('ativas');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [orders, setOrders] = useState([]);
   const [availableOrders, setAvailableOrders] = useState([]);
   const [finishedOrders, setFinishedOrders] = useState([]);
@@ -51,6 +54,8 @@ export default function DriverPage() {
   const [balanceError, setBalanceError] = useState('');
   const [dispatching, setDispatching] = useState(false);
   const [dispatchMessage, setDispatchMessage] = useState('');
+  const [confirmingDelivery, setConfirmingDelivery] = useState(null);
+  const [showDispatchWarning, setShowDispatchWarning] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [navigationApp, setNavigationApp] = useState(getPreferredNavigationApp);
   const [routePlan, setRoutePlan] = useState(null);
@@ -62,6 +67,27 @@ export default function DriverPage() {
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const balanceRequest = useRef(0);
   const routeMetricsRequest = useRef(0);
+
+  const loadStoreRouteMetrics = useCallback(async (orderIds) => {
+    const ids = [...new Set((orderIds || []).filter(Boolean))].slice(0, 3);
+    if (ids.length === 0) {
+      setStoreRouteMetrics({});
+      return;
+    }
+    const requestId = ++routeMetricsRequest.current;
+    try {
+      const response = await call('/api/driver/request-withdrawal', {
+        body: { action: 'get_store_metrics', orderIds: ids }
+      });
+      if (requestId !== routeMetricsRequest.current) return;
+      setStoreRouteMetrics(Object.fromEntries(
+        (response.metrics || []).map(metric => [metric.orderId, metric])
+      ));
+    } catch (error) {
+      if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
+      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+    }
+  }, [call]);
 
   const loadOrders = useCallback(async () => {
     const { data, error } = await supabase
@@ -84,7 +110,7 @@ export default function DriverPage() {
   const loadAvailableOrders = useCallback(async () => {
     const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
       supabase.rpc('get_available_delivery_orders'),
-      supabase.rpc('get_available_order_directions')
+      supabase.rpc('get_available_order_metadata')
     ]);
     if (error || directionsError) {
       console.error('Não foi possível carregar os pedidos disponíveis', error || directionsError);
@@ -100,27 +126,6 @@ export default function DriverPage() {
     setAvailableOrders(loadedOrders);
     loadStoreRouteMetrics(loadedOrders.map(order => order.id));
   }, [loadStoreRouteMetrics]);
-
-  const loadStoreRouteMetrics = useCallback(async (orderIds) => {
-    const ids = [...new Set((orderIds || []).filter(Boolean))].slice(0, 3);
-    if (ids.length === 0) {
-      setStoreRouteMetrics({});
-      return;
-    }
-    const requestId = ++routeMetricsRequest.current;
-    try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: ids }
-      });
-      if (requestId !== routeMetricsRequest.current) return;
-      setStoreRouteMetrics(Object.fromEntries(
-        (response.metrics || []).map(metric => [metric.orderId, metric])
-      ));
-    } catch (error) {
-      if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
-      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
-    }
-  }, [call]);
 
   const loadFinishedOrders = useCallback(async () => {
     const { data } = await supabase
@@ -190,15 +195,8 @@ export default function DriverPage() {
           loadAvailableOrders();
           loadBalance();
           if (tab === 'finalizadas') loadFinishedOrders();
+          if (tab === 'saque') loadWithdrawals();
         }
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'delivery_history', filter: `driver_id=eq.${session.user.id}` },
-        () => loadBalance()
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'withdrawals', filter: `driver_id=eq.${session.user.id}` },
-        () => { loadBalance(); if (tab === 'saque') loadWithdrawals(); }
       )
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'driver_balance_adjustments', filter: `driver_id=eq.${session.user.id}` },
@@ -265,6 +263,7 @@ export default function DriverPage() {
     order.status === 'pronto' && !order.ifood_dispatched_at && !order.ifood_dispatching_at
   );
   const ordersWaitingForReady = orders.filter((order) => ['recebido', 'em_preparo'].includes(order.status));
+  const paymentWarnings = getDispatchPaymentWarnings(orders);
   const routeStops = orderedRouteOrders.map((order) => ({
     order,
     ...getGoogleMapsDestination(order)
@@ -368,6 +367,14 @@ export default function DriverPage() {
     }
   }
 
+  function requestDispatch() {
+    if (paymentWarnings.cash.length || paymentWarnings.card.length) {
+      setShowDispatchWarning(true);
+    } else {
+      dispatchReadyOrders();
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#f6f5f2] pb-24">
       {/* cabeçalho */}
@@ -383,7 +390,6 @@ export default function DriverPage() {
               <p className="text-base font-bold text-green-700">{balance === null ? '—' : `R$ ${fmtBRL(balance)}`}</p>
               {balanceError && <p className="max-w-32 text-xs text-red-600">{balanceError}</p>}
             </div>
-            <button onClick={signOut} className="text-xs text-gray-400 hover:text-gray-700">Sair</button>
           </div>
         </div>
 
@@ -414,23 +420,6 @@ export default function DriverPage() {
         {/* aba: em rota */}
         {tab === 'ativas' && (
           <>
-            <div className="mb-3 space-y-2 rounded-xl border border-gray-200 bg-white p-3">
-              <p className="text-xs font-semibold text-gray-600">Aplicativo de navegação</p>
-              <div className="flex gap-2">
-                {[{ id: 'google-maps', label: 'Google Maps' }, { id: 'waze', label: 'Waze' }].map(app => (
-                  <button key={app.id} type="button" aria-pressed={navigationApp === app.id}
-                    onClick={() => selectNavigationApp(app.id)}
-                    className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium ${navigationApp === app.id ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-gray-300 text-gray-600'}`}>
-                    {app.label}
-                  </button>
-                ))}
-              </div>
-              <a href={navigationApp === 'waze' ? buildWazeDestinationUrl(`${STORE_COORDINATES[1]},${STORE_COORDINATES[0]}`) : buildGoogleMapsRouteBatches([STORE_RETURN_ADDRESS]).batches[0].url}
-                target="_blank" rel="noopener noreferrer"
-                className="block rounded-lg border border-blue-600 px-3 py-2 text-center text-sm font-semibold text-blue-700">
-                Retornar à loja
-              </a>
-            </div>
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
             )}
@@ -446,13 +435,9 @@ export default function DriverPage() {
                   <p className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{dispatchMessage}</p>
                 )}
                 {routeOrders.length > 0 && (
-                  <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-xs">
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" onClick={recalculateRouteDistances}
-                        disabled={recalculatingDistances || ordersWithoutIfoodCoordinates > 0}
-                        className="rounded-lg bg-green-700 px-3 py-2 font-semibold text-white disabled:opacity-50">
-                        {recalculatingDistances ? 'Recalculando...' : 'Recalcular distâncias'}
-                      </button>
+                  <details className="rounded-xl border border-blue-100 bg-white p-3 text-xs">
+                    <summary className="cursor-pointer font-semibold text-blue-800">Planejamento da rota</summary>
+                    <div className="mt-2 flex flex-wrap gap-2">
                       {routeOrders.length > 1 && (
                         <button type="button" onClick={planRoute}
                           disabled={routePlanning || ordersWithoutIfoodCoordinates > 0}
@@ -461,12 +446,11 @@ export default function DriverPage() {
                         </button>
                       )}
                     </div>
-                    <p>As distâncias são calculadas da última entrega concluída (ou da loja, se ainda não houver), sem alterar o repasse.</p>
-                    {routeDistanceError && <p className="text-red-700">{routeDistanceError}</p>}
+                    <p className="mt-2">O planejamento usa as coordenadas originais do iFood, mesmo quando a localização foi corrigida. As distâncias partem da última entrega concluída (ou da loja) e não alteram o repasse.</p>
                     {routePlanError && <p className="text-red-700">{routePlanError}</p>}
                     {routePlan && !planValid && <p className="text-amber-700">Os pedidos ou coordenadas mudaram. Calcule novamente.</p>}
                     {planValid && <p className="font-semibold text-blue-800">Ordem sugerida: {orderedRouteOrders.map(order => `#${order.display_id || order.id.slice(0, 8)}`).join(' → ')}</p>}
-                  </div>
+                  </details>
                 )}
                 {ordersWithoutCoordinates > 0 && (
                   <p className="mt-1 text-center text-xs text-red-600">
@@ -507,7 +491,7 @@ export default function DriverPage() {
                     ...(Number.isFinite(currentRouteDistances[o.id]) ? { distanceKm: currentRouteDistances[o.id] } : {}),
                     ...(Number.isFinite(currentRouteDurations[o.id]) ? { durationMinutes: currentRouteDurations[o.id] } : {})
                   }}
-                  onChanged={loadOrders}
+                  onConfirmDelivery={(order, hasStoredCode) => setConfirmingDelivery({ order, hasStoredCode })}
                 />
               ))}
             </div>
@@ -605,7 +589,7 @@ export default function DriverPage() {
             {readyOrdersToDispatch.length > 0 && (
               <button
                 type="button"
-                onClick={dispatchReadyOrders}
+                onClick={requestDispatch}
                 disabled={dispatching}
                 className="w-full rounded-lg bg-purple-600 py-3 text-sm font-semibold text-white hover:bg-purple-700 disabled:opacity-60"
               >
@@ -643,8 +627,43 @@ export default function DriverPage() {
           </div>
         </div>
       )}
-      <NavigationAppPicker value={navigationApp} onChange={selectNavigationApp} />
-      <IfoodChatWidget variant="floating" autoShow />
+      {confirmingDelivery && (
+        <ConfirmDeliveryModal
+          order={confirmingDelivery.order}
+          hasStoredCode={confirmingDelivery.hasStoredCode}
+          onClose={() => setConfirmingDelivery(null)}
+          onConfirmed={loadOrders}
+        />
+      )}
+      {showDispatchWarning && (
+        <div role="dialog" aria-modal="true" aria-labelledby="dispatch-warning-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-lg">
+            <h2 id="dispatch-warning-title" className="text-lg font-semibold">Antes de despachar</h2>
+            <p className="mt-2 text-sm text-gray-600">Há pagamentos na entrega entre seus pedidos:</p>
+            {paymentWarnings.cash.length > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pegue o troco para pagamento em dinheiro: {paymentWarnings.cash.join(', ')}.</p>}
+            {paymentWarnings.card.length > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pegue a maquininha para pagamento com cartão: {paymentWarnings.card.join(', ')}.</p>}
+            <div className="mt-4 flex gap-2">
+              <button type="button" onClick={() => setShowDispatchWarning(false)} className="flex-1 rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-600">Cancelar</button>
+              <button type="button" onClick={() => { setShowDispatchWarning(false); dispatchReadyOrders(); }} disabled={dispatching || readyOrdersToDispatch.length === 0} className="flex-1 rounded-lg bg-brand-500 py-2 text-sm font-semibold text-white disabled:opacity-60">Despachar</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <DriverMenu
+        open={menuOpen}
+        onClose={closeMenu}
+        navigationApp={navigationApp}
+        onSelectNavigationApp={selectNavigationApp}
+        returnToStoreUrl={navigationApp === 'waze'
+          ? buildWazeDestinationUrl(`${STORE_COORDINATES[1]},${STORE_COORDINATES[0]}`)
+          : buildGoogleMapsRouteBatches([STORE_RETURN_ADDRESS]).batches[0].url}
+        onRecalculate={recalculateRouteDistances}
+        recalculating={recalculatingDistances}
+        canRecalculate={routeOrders.length > 0 && ordersWithoutIfoodCoordinates === 0}
+        distanceError={routeDistanceError}
+        distanceUpdated={Boolean(routeDistanceResult && routeDistanceResult.signature === routeDistanceSignature && !recalculatingDistances)}
+        onSignOut={signOut}
+      />
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">
         {tabs.map(t => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
@@ -653,6 +672,11 @@ export default function DriverPage() {
             {t.label}
           </button>
         ))}
+        <button type="button" onClick={() => setMenuOpen(true)} aria-haspopup="dialog" aria-expanded={menuOpen}
+          className="flex flex-1 flex-col items-center gap-1 px-1 py-2 text-xs font-semibold text-slate-500">
+          <NavigationIcon name="more" />
+          Menu
+        </button>
       </nav>
     </div>
   );
