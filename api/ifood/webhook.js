@@ -9,8 +9,9 @@ import crypto from 'crypto';
 import { Buffer } from 'node:buffer';
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { getOrderDetails, classifyPayment } from '../../lib/ifood.js';
-import { getDeliveryCoordinates, getPreviousRouteCorrection } from '../../lib/deliveryAddress.js';
+import { getDeliveryCoordinates, getOrderDestinationCoordinates, getPreviousRouteCorrection } from '../../lib/deliveryAddress.js';
 import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
+import { ensureStoreMetrics } from '../../lib/storeRouteMetrics.js';
 
 export const config = {
   api: { bodyParser: false }
@@ -279,7 +280,7 @@ async function handleReadyToPickup(event) {
 async function handlePlaced(event) {
   const { data: existingOrder, error: existingOrderError } = await supabaseAdmin
     .from('orders')
-    .select('id')
+    .select('id, latitude, longitude, route_latitude, route_longitude')
     .eq('ifood_order_id', event.orderId)
     .maybeSingle();
   if (existingOrderError) throw existingOrderError;
@@ -289,6 +290,7 @@ async function handlePlaced(event) {
       orderId: event.orderId,
       localOrderId: existingOrder.id
     });
+    await calculateStoreMetricsForPlacedOrder(existingOrder, event);
     await syncOrderSubtotalForOrder(event);
     return;
   }
@@ -453,6 +455,29 @@ async function handlePlaced(event) {
         });
       }
     }
+  }
+  await calculateStoreMetricsForPlacedOrder(insertedOrder, event);
+}
+
+async function calculateStoreMetricsForPlacedOrder(order, event) {
+  if (!getOrderDestinationCoordinates(order)) return;
+  const apiKey = process.env.ORS_API_KEY;
+  if (!apiKey?.trim()) {
+    console.error('=== [WEBHOOK] métricas de rota não calculadas: ORS_API_KEY ausente ===', {
+      eventId: event.id,
+      localOrderId: order.id
+    });
+    return;
+  }
+  try {
+    await ensureStoreMetrics(supabaseAdmin, [order], apiKey);
+  } catch (error) {
+    console.error('=== [WEBHOOK] falha ao persistir métricas de rota do pedido ===', {
+      eventId: event.id,
+      localOrderId: order.id,
+      error
+    });
+    throw error;
   }
 }
 

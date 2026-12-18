@@ -14,7 +14,7 @@ function formatDuration(durationMinutes) {
   return remaining ? `${hours} h ${remaining} min` : `${hours} h`;
 }
 
-export default function DirectionBadge({ order, metrics, showMissingDistance = false, horizontal = false }) {
+export default function DirectionBadge({ order, metrics, horizontal = false }) {
   const direction = getDeliveryDirection(order);
   const hasMetrics = hasCompleteRouteMetrics(metrics);
   const distanceKm = hasMetrics ? metrics.distanceKm : undefined;
@@ -45,7 +45,6 @@ export default function DirectionBadge({ order, metrics, showMissingDistance = f
           {formatDuration(durationMinutes)}
         </Badge>
       )}
-      {distanceKm === undefined && showMissingDistance && <Badge color="gray">Distância indisponível</Badge>}
     </div>
   );
 }

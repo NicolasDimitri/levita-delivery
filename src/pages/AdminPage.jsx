@@ -73,7 +73,7 @@ export default function AdminPage() {
   const finalOrdersRequest = useRef(0);
 
   const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
-    const ids = [...new Set((ordersToMeasure || []).map(order => order.id).filter(Boolean))].slice(0, 6);
+    const ids = [...new Set((ordersToMeasure || []).map(order => order.id).filter(Boolean))];
     if (ids.length === 0) {
       setStoreRouteMetrics({});
       return;
@@ -95,7 +95,7 @@ export default function AdminPage() {
       ));
     } catch (error) {
       if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
-      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+      console.error('Não foi possível carregar as métricas de rota dos pedidos', error);
     }
   }, [call]);
 

@@ -188,6 +188,10 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
       .select('id').maybeSingle();
     if (updateError) throw updateError;
     if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
+    await onChanged?.();
+    await call('/api/driver/request-withdrawal', {
+      body: { action: 'calculate_store_metrics', orderIds: [order.id] }
+    });
     setShowCoordinates(false);
   });
 
@@ -200,6 +204,10 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
       .select('id').maybeSingle();
     if (updateError) throw updateError;
     if (!updated) throw new Error('O pedido foi finalizado ou não está mais disponível para alteração.');
+    await onChanged?.();
+    await call('/api/driver/request-withdrawal', {
+      body: { action: 'calculate_store_metrics', orderIds: [order.id] }
+    });
     setShowMap(false);
     setShowCoordinates(false);
   });

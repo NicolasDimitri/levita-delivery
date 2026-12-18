@@ -49,9 +49,9 @@ test('indicadores de rota são alinhados e mantêm os títulos nos próprios bad
     assert.match(html, /<span title="Tempo estimado da rota mais curta desde a loja ou da última entrega concluída\." class="inline-flex[^"]*">1 h 5 min<\/span>/);
     const partial = render({ order, horizontal: true, metrics: { distanceKm: 4.4 } });
     assert.doesNotMatch(partial, /4,4 km| min<\/span>/);
-    const missing = render({ order, horizontal: true, metrics: { distanceKm: null, durationMinutes: undefined }, showMissingDistance: true });
-    assert.match(missing, /Distância indisponível/);
-    assert.doesNotMatch(missing, /Tempo estimado| km<\/span>/);
+    const missing = render({ order, horizontal: true });
+    assert.match(missing, /Oeste/);
+    assert.doesNotMatch(missing, /Distância indisponível|calculando| km<\/span>| min<\/span>/i);
   });
 });
 
@@ -65,7 +65,7 @@ test('atualização assíncrona de métricas substitui distância e tempo como u
       }));
     });
     const output = () => JSON.stringify(renderer.toJSON());
-    assert.doesNotMatch(output(), /4,4 km|5,6 km|11 min/);
+    assert.doesNotMatch(output(), /4,4 km|5,6 km|11 min|calculando/i);
 
     await act(async () => renderer.update(React.createElement(DirectionBadge, {
       order, horizontal: true, metrics: { distanceKm: 5.6, durationMinutes: 11 }
@@ -345,8 +345,8 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     assert.ok(html.includes('Nicolas D.'));
     assert.ok(html.includes('Centro · 2 itens'));
     assert.ok(html.indexOf('Direção indisponível') < html.indexOf('Centro · 2 itens'));
-    assert.match(html, /flex-row flex-wrap[^"]*">.*Direção indisponível.*Distância indisponível/);
-    assert.ok(html.includes('Distância indisponível'));
+    assert.match(html, /flex-row flex-wrap[^"]*">.*Direção indisponível/);
+    assert.doesNotMatch(html, /Distância indisponível|calculando| km<\/span>| min<\/span>/i);
     assert.ok(html.includes('Aguardando entregador'));
     assert.ok(html.includes('>Aceitar<'));
     assert.ok(!html.includes('Cancelar pedido'));

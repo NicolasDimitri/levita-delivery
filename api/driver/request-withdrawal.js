@@ -13,7 +13,7 @@ export default async function handler(req, res) {
   if (req.method === 'POST' && req.body?.action === 'retry_route_earnings') {
     return retryRouteEarnings(req, res);
   }
-  if (req.method === 'POST' && ['suggest_delivery_groups', 'suggest_delivery_order', 'recalculate_route_distances', 'get_store_metrics'].includes(req.body?.action)) {
+  if (req.method === 'POST' && ['suggest_delivery_groups', 'suggest_delivery_order', 'recalculate_route_distances', 'get_store_metrics', 'calculate_store_metrics'].includes(req.body?.action)) {
     return routePlanningHandler(req, res);
   }
   console.log('=== [API /api/driver/request-withdrawal] REQUISIÇÃO RECEBIDA ===', {
