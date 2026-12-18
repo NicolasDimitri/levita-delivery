@@ -28,7 +28,7 @@ function SummaryCard({ label, summary, onClick }) {
   );
 }
 
-export default function OrderSettlement() {
+export default function OrderSettlement({ compact = false, onViewDetails }) {
   const [date, setDate] = useState(todayInBrazil);
   const [selectedStore, setSelectedStore] = useState(null);
   const [orders, setOrders] = useState([]);
@@ -108,6 +108,18 @@ export default function OrderSettlement() {
     const { reason } = settlementEntry(order);
     if (reason) reasons[reason] = (reasons[reason] || 0) + 1;
   }
+  const chartDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(`${week.start}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + index);
+    const isoDate = date.toISOString().slice(0, 10);
+    const day = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][date.getUTCDay()];
+    return {
+      date: isoDate,
+      day,
+      summary: summarizeSettlement(orders.filter(order => order.order_date === isoDate)),
+    };
+  });
+  const maxDailyPayout = Math.max(0, ...chartDays.map(item => Math.abs(item.summary.payout)));
 
   if (selectedStore) {
     const entries = dailyStoreEntries(orders, date, selectedStore.id);
@@ -151,6 +163,74 @@ export default function OrderSettlement() {
           </>
         )}
       </div>
+    );
+  }
+
+  if (compact) {
+    return (
+      <Card className="h-full">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-gray-500">Repasse estimado da semana</p>
+            {!loading && !error && (
+              <>
+                <p className="mt-1 text-2xl font-extrabold text-gray-900 tabular-nums">{money(weekly.payout)}</p>
+                <p className="mt-1 text-xs text-gray-500">
+                  {weekly.count} pedido(s) calculado(s) · {shortDate(week.start)} a {shortDate(week.last)}
+                </p>
+              </>
+            )}
+          </div>
+          <span aria-hidden="true" className="rounded-xl bg-blue-50 px-3 py-2 text-lg">▥</span>
+        </div>
+        {error && <ErrorMsg message={`Erro ao carregar repasses: ${error}`} />}
+        {liveError && <p className="mt-2 text-xs text-amber-700">Atualização automática indisponível.</p>}
+        {loading ? (
+          <p className="mt-5 text-sm text-gray-500">Carregando estimativas...</p>
+        ) : !error && (
+          <>
+            <div className="mt-5 flex h-24 items-end gap-2" role="img"
+              aria-label={`Estimativa de repasse por dia: ${chartDays.map(item => `${item.day} ${money(item.summary.payout)}`).join(', ')}. Total de ${money(weekly.payout)} para ${weekly.count} pedido(s) calculado(s)`}>
+              {chartDays.map(item => {
+                const magnitude = Math.abs(item.summary.payout);
+                const height = maxDailyPayout > 0 && magnitude > 0
+                  ? `${Math.max(4, magnitude / maxDailyPayout * 100)}%`
+                  : '0%';
+                return (
+                  <div key={item.date} title={`${item.day}: ${money(item.summary.payout)}`} className="flex h-full flex-1 flex-col items-center gap-1">
+                    <span className="flex w-full flex-1 items-end" aria-hidden="true">
+                      <span className={`block w-full rounded-t-md ${item.summary.payout < 0 ? 'bg-rose-600' : 'bg-emerald-600'}`}
+                        style={{ height }} />
+                    </span>
+                    <span className="text-[11px] text-gray-500">{item.day}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {weekly.excluded > 0 && (
+              <p className="mt-3 text-xs text-amber-700">
+                Estimativa parcial: {weekly.excluded} pedido(s) não calculado(s).
+              </p>
+            )}
+            {weekly.count === 0 && weekly.excluded === 0 && (
+              <p className="mt-3 text-xs text-gray-500">Sem pedidos concluídos nesta semana.</p>
+            )}
+            <p className="mt-3 text-xs text-gray-500">
+              Estimativa baseada nos pedidos; ajustes do iFood podem alterar o valor final.
+            </p>
+          </>
+        )}
+        {onViewDetails && (
+          <button type="button" onClick={onViewDetails}
+            className="mt-4 text-sm font-semibold text-brand-600 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500">
+            Ver repasses
+          </button>
+        )}
+        <button type="button" onClick={load} disabled={loading}
+          className="ml-4 mt-4 text-sm font-semibold text-gray-500 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50">
+          Atualizar
+        </button>
+      </Card>
     );
   }
 
