@@ -12,6 +12,7 @@ import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
+import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey, hasCompleteRouteMetrics } from '../../lib/routeMetrics.js';
 import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
 import { getDispatchPaymentWarnings } from '../lib/dispatchPaymentWarnings';
 import {
@@ -70,8 +71,9 @@ export default function DriverPage() {
   const ordersRequest = useRef(0);
   const availableOrdersRequest = useRef(0);
 
-  const loadStoreRouteMetrics = useCallback(async (orderIds) => {
-    const ids = [...new Set((orderIds || []).filter(Boolean))].slice(0, 3);
+  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
+    const ordersById = new Map((ordersToMeasure || []).filter(order => order?.id).map(order => [order.id, order]));
+    const ids = [...ordersById.keys()].slice(0, 3);
     if (ids.length === 0) {
       setStoreRouteMetrics({});
       return;
@@ -83,7 +85,10 @@ export default function DriverPage() {
       });
       if (requestId !== routeMetricsRequest.current) return;
       setStoreRouteMetrics(Object.fromEntries(
-        (response.metrics || []).map(metric => [metric.orderId, metric])
+        (response.metrics || []).map(metric => [metric.orderId, {
+          metric,
+          coordinateKey: getRouteMetricsCoordinateKey(ordersById.get(metric.orderId))
+        }])
       ));
     } catch (error) {
       if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
@@ -108,7 +113,7 @@ export default function DriverPage() {
     }
     setOrdersError('');
     setOrders(data || []);
-    loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota').map(order => order.id));
+    loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota'));
     setLoading(false);
   }, [session, loadStoreRouteMetrics]);
 
@@ -131,7 +136,7 @@ export default function DriverPage() {
       ...(coordinatesById.get(order.id) || {})
     }));
     setAvailableOrders(loadedOrders);
-    loadStoreRouteMetrics(loadedOrders.map(order => order.id));
+    loadStoreRouteMetrics(loadedOrders);
   }, [loadStoreRouteMetrics]);
 
   const loadFinishedOrders = useCallback(async () => {
@@ -267,14 +272,8 @@ export default function DriverPage() {
   ];
 
   const routeOrders = orders.filter((order) => order.status === 'em_rota');
-  const routeOrderKey = order => `${order.latitude}:${order.longitude}`;
+  const routeOrderKey = order => getRouteMetricsCoordinateKey(order);
   const routeDistanceSignature = routeOrders.map(order => `${order.id}:${routeOrderKey(order)}`).join('|');
-  const currentRouteDistances = routeDistanceResult?.signature === routeDistanceSignature
-    ? routeDistanceResult.distances
-    : {};
-  const currentRouteDurations = routeDistanceResult?.signature === routeDistanceSignature
-    ? routeDistanceResult.durations
-    : {};
   const planValid = routePlan && routeOrders.every(order => routePlan.keys[order.id] === routeOrderKey(order));
   const orderedRouteOrders = planValid
     ? [...routeOrders].sort((a, b) => routePlan.ids.indexOf(a.id) - routePlan.ids.indexOf(b.id))
@@ -340,10 +339,9 @@ export default function DriverPage() {
       });
       setRouteDistanceResult({
         signature,
-        distances: Object.fromEntries(response.distances.map(item => [item.orderId, item.distanceKm])),
-        durations: Object.fromEntries((response.metrics || response.distances || []).map(item =>
-          [item.orderId, item.durationMinutes]
-        ))
+        metrics: Object.fromEntries((response.metrics || [])
+          .filter(hasCompleteRouteMetrics)
+          .map(metric => [metric.orderId, metric]))
       });
     } catch (error) {
       setRouteDistanceError(error.message);
@@ -430,7 +428,7 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
-                    metrics={storeRouteMetrics[order.id]}
+                    metrics={getMatchingRouteMetrics(order, storeRouteMetrics[order.id])}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -505,12 +503,10 @@ export default function DriverPage() {
                   key={o.id}
                   order={o}
                   navigationApp={navigationApp}
-                  currentDistanceKm={currentRouteDistances[o.id]}
-                  metrics={{
-                    ...(storeRouteMetrics[o.id] || {}),
-                    ...(Number.isFinite(currentRouteDistances[o.id]) ? { distanceKm: currentRouteDistances[o.id] } : {}),
-                    ...(Number.isFinite(currentRouteDurations[o.id]) ? { durationMinutes: currentRouteDurations[o.id] } : {})
-                  }}
+                  metrics={routeDistanceResult?.signature === routeDistanceSignature &&
+                    hasCompleteRouteMetrics(routeDistanceResult.metrics?.[o.id])
+                    ? routeDistanceResult.metrics[o.id]
+                    : getMatchingRouteMetrics(o, storeRouteMetrics[o.id])}
                   onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}

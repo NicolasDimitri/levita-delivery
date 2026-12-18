@@ -1,4 +1,5 @@
 import { getDeliveryDirection } from '../../lib/deliveryDirection.js';
+import { hasCompleteRouteMetrics } from '../../lib/routeMetrics.js';
 import { Badge } from '../lib/ui';
 
 function formatDistance(distanceKm) {
@@ -13,17 +14,11 @@ function formatDuration(durationMinutes) {
   return remaining ? `${hours} h ${remaining} min` : `${hours} h`;
 }
 
-export default function DirectionBadge({ order, currentDistanceKm, metrics, showMissingDistance = false, horizontal = false }) {
+export default function DirectionBadge({ order, metrics, showMissingDistance = false, horizontal = false }) {
   const direction = getDeliveryDirection(order);
-  const hasCurrentDistance = Number.isFinite(currentDistanceKm);
-  const distanceKm = hasCurrentDistance
-    ? currentDistanceKm
-    : Number.isFinite(metrics?.distanceKm)
-      ? metrics.distanceKm
-      : undefined;
-  const durationMinutes = Number.isFinite(metrics?.durationMinutes)
-    ? metrics.durationMinutes
-    : undefined;
+  const hasMetrics = hasCompleteRouteMetrics(metrics);
+  const distanceKm = hasMetrics ? metrics.distanceKm : undefined;
+  const durationMinutes = hasMetrics ? metrics.durationMinutes : undefined;
   const distanceColor = distanceKm === undefined
     ? 'gray'
     : distanceKm <= 2
@@ -31,9 +26,7 @@ export default function DirectionBadge({ order, currentDistanceKm, metrics, show
       : distanceKm <= 4
         ? 'yellow'
         : 'red';
-  const distanceTitle = hasCurrentDistance
-    ? 'Distância de rota recalculada a partir da última entrega concluída ou da loja.'
-    : 'Distância aproximada da rota padrão desde a loja.';
+  const distanceTitle = 'Distância e tempo da mesma rota estimada desde a loja ou a última entrega concluída.';
 
   return (
     <div className={`flex gap-2 ${horizontal ? 'flex-row flex-wrap items-center' : 'flex-col items-start'}`}>

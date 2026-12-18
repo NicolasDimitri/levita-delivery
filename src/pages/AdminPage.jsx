@@ -8,6 +8,7 @@ import { fmtBRL } from '../lib/constants';
 import { ordersForActiveColumn } from '../lib/activeOrders';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { useApi } from '../lib/useApi';
+import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey } from '../../lib/routeMetrics.js';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
 import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
@@ -84,7 +85,13 @@ export default function AdminPage() {
       });
       if (requestId !== routeMetricsRequest.current) return;
       setStoreRouteMetrics(Object.fromEntries(
-        (response.metrics || []).map(metric => [metric.orderId, metric])
+        (response.metrics || []).map(metric => {
+          const order = ordersToMeasure.find(item => item.id === metric.orderId);
+          return [metric.orderId, {
+            metric,
+            coordinateKey: order ? getRouteMetricsCoordinateKey(order) : null
+          }];
+        })
       ));
     } catch (error) {
       if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
@@ -439,7 +446,10 @@ export default function AdminPage() {
                       {colOrders.length === 0
                         ? <EmptyState message="Nenhum pedido aqui" />
                         : <div className="space-y-3">
-                            {colOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} metrics={storeRouteMetrics[o.id]} onChanged={loadOrders} onOpen={setOpenOrderId} />)}
+                            {colOrders.map(o => {
+                              const metrics = getMatchingRouteMetrics(o, storeRouteMetrics[o.id]);
+                              return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} onChanged={loadOrders} onOpen={setOpenOrderId} />;
+                            })}
                           </div>
                       }
                     </div>
