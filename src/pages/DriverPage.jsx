@@ -55,6 +55,8 @@ export default function DriverPage() {
   const [dispatching, setDispatching] = useState(false);
   const [dispatchMessage, setDispatchMessage] = useState('');
   const [confirmingDelivery, setConfirmingDelivery] = useState(null);
+  const [pendingConfirmations, setPendingConfirmations] = useState([]);
+  const [pendingConfirmationError, setPendingConfirmationError] = useState('');
   const [showDispatchWarning, setShowDispatchWarning] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [navigationApp, setNavigationApp] = useState(getPreferredNavigationApp);
@@ -68,6 +70,17 @@ export default function DriverPage() {
   const routeMetricsRequests = useRef({});
   const routeMetricsRequestId = useRef(0);
   const balanceRequest = useRef(0);
+
+  const loadPendingConfirmations = useCallback(async () => {
+    try {
+      const result = await call('/api/ifood/verify-delivery', { body: { action: 'list' } });
+      setPendingConfirmations(result.pending || []);
+      setPendingConfirmationError('');
+    } catch (error) {
+      console.error('Não foi possível carregar confirmações pendentes', error);
+      setPendingConfirmationError('Não foi possível carregar confirmações pendentes. Atualize a página.');
+    }
+  }, [call]);
 
   const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
     const orders = (ordersToMeasure || []).filter(order => order?.id).slice(0, 3);
@@ -189,6 +202,7 @@ export default function DriverPage() {
     loadOrders();
     loadAvailableOrders();
     loadBalance();
+    loadPendingConfirmations();
     const channel = supabase
       .channel('driver-orders')
       .on('postgres_changes',
@@ -197,6 +211,7 @@ export default function DriverPage() {
           loadOrders();
           loadAvailableOrders();
           loadBalance();
+          loadPendingConfirmations();
           if (tab === 'finalizadas') loadFinishedOrders();
           if (tab === 'saque') loadWithdrawals();
         }
@@ -219,7 +234,13 @@ export default function DriverPage() {
       setRealtimeConnected(false);
       supabase.removeChannel(channel);
     };
-  }, [loadOrders, loadAvailableOrders, loadBalance, loadFinishedOrders, loadWithdrawals, session, tab]);
+  }, [loadOrders, loadAvailableOrders, loadBalance, loadFinishedOrders, loadWithdrawals, loadPendingConfirmations, session, tab]);
+
+  useEffect(() => {
+    if (tab !== 'ativas') return undefined;
+    const intervalId = window.setInterval(loadPendingConfirmations, 10000);
+    return () => window.clearInterval(intervalId);
+  }, [tab, loadPendingConfirmations]);
 
   useEffect(() => {
     if (tab === 'finalizadas') loadFinishedOrders();
@@ -471,7 +492,16 @@ export default function DriverPage() {
                 )}
               </div>
             )}
-            {!loading && orders.length === 0 && (
+            {pendingConfirmationError && <p role="alert" className="mb-3 text-sm text-red-700">{pendingConfirmationError}</p>}
+            {pendingConfirmations.map(order => (
+              <div key={order.id} className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                <p className="text-sm font-semibold">Finalização pendente: {order.customer_name || `pedido ${order.display_id || order.id}`}</p>
+                <button type="button" onClick={() => setConfirmingDelivery({ order })} className="mt-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white">
+                  Retomar finalização
+                </button>
+              </div>
+            ))}
+            {!loading && orders.length === 0 && pendingConfirmations.length === 0 && (
               <div className="mt-8 rounded-2xl border border-dashed border-gray-300 p-10 text-center">
                 <p className="text-sm text-gray-400">Você ainda não aceitou entregas.</p>
               </div>
@@ -484,7 +514,7 @@ export default function DriverPage() {
                   navigationApp={navigationApp}
                   currentDistanceKm={currentRouteDistances[o.id]}
                   metrics={storeRouteMetrics[o.id]}
-                  onConfirmDelivery={(order, hasStoredCode) => setConfirmingDelivery({ order, hasStoredCode })}
+                  onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}
             </div>
@@ -624,8 +654,9 @@ export default function DriverPage() {
         <ConfirmDeliveryModal
           order={confirmingDelivery.order}
           hasStoredCode={confirmingDelivery.hasStoredCode}
-          onClose={() => setConfirmingDelivery(null)}
-          onConfirmed={loadOrders}
+          storedCodeCredential={confirmingDelivery.storedCodeCredential}
+          onClose={() => { setConfirmingDelivery(null); loadPendingConfirmations(); }}
+          onConfirmed={() => { loadOrders(); loadBalance(); loadPendingConfirmations(); }}
         />
       )}
       {showDispatchWarning && (
