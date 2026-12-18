@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+import { createServer } from 'vite';
+
+test('notificação remove entrega, ignora consultas antigas e reconcilia após reconexão', async () => {
+  const previousUrl = process.env.VITE_SUPABASE_URL;
+  const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
+  process.env.VITE_SUPABASE_ANON_KEY = 'test-key';
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+  let renderer;
+  try {
+    const { default: DriverPage } = await server.ssrLoadModule('/src/pages/DriverPage.jsx');
+    const { AuthProvider, useAuth } = await server.ssrLoadModule('/src/context/AuthContext.jsx');
+    const { supabase } = await server.ssrLoadModule('/src/supabaseClient.js');
+    const original = {
+      from: supabase.from, rpc: supabase.rpc, channel: supabase.channel,
+      removeChannel: supabase.removeChannel, getSession: supabase.auth.getSession,
+      onAuthStateChange: supabase.auth.onAuthStateChange
+    };
+    const session = { access_token: 'test-token', user: { id: 'driver-1' } };
+    const order = {
+      id: 'order-1', display_id: '123', status: 'em_preparo', customer_name: 'Cliente Teste',
+      payment_category: 'online', total_value: 10, order_items: []
+    };
+    let rows = [order];
+    let pendingOrderQuery;
+    let holdNext = false;
+    const intervals = new Map();
+    let nextInterval = 0;
+    globalThis.window = {
+      localStorage: { getItem() { return null; } },
+      setInterval(callback) { intervals.set(++nextInterval, callback); return nextInterval; },
+      clearInterval(id) { intervals.delete(id); }
+    };
+    globalThis.fetch = async () => Response.json({ pending: [], metrics: [] });
+    supabase.auth.getSession = async () => ({ data: { session } });
+    supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });
+    supabase.from = table => {
+      const query = {
+        select() { return this; },
+        eq() { return this; },
+        in() { return this; },
+        limit() { return this; },
+        order() { return this; },
+        single() { return Promise.resolve({ data: { id: 'driver-1', name: 'Ana', role: 'driver' }, error: null }); },
+        then(resolve, reject) {
+          if (table === 'orders') {
+            if (holdNext) {
+              holdNext = false;
+              return new Promise(done => { pendingOrderQuery = done; }).then(resolve, reject);
+            }
+            return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+        }
+      };
+      return query;
+    };
+    supabase.rpc = async () => ({ data: [], error: null });
+    const listeners = [];
+    let statusCallback;
+    const channel = {
+      on(_type, filter, callback) { listeners.push({ filter, callback }); return this; },
+      subscribe(callback) { statusCallback = callback; return this; }
+    };
+    supabase.channel = () => channel;
+    supabase.removeChannel = () => {};
+    function Screen() {
+      const { session: currentSession, profile } = useAuth();
+      return currentSession && profile ? React.createElement(DriverPage) : null;
+    }
+    try {
+      await act(async () => { renderer = TestRenderer.create(React.createElement(AuthProvider, null, React.createElement(Screen))); });
+      await act(async () => statusCallback('SUBSCRIBED'));
+      const output = () => JSON.stringify(renderer.toJSON());
+      assert.match(output(), /Cliente Teste/);
+      const notification = listeners.find(item => item.filter.table === 'driver_order_notifications');
+      assert.equal(notification.filter.filter, 'driver_id=eq.driver-1');
+
+      holdNext = true;
+      await act(async () => { notification.callback(); });
+      assert.ok(pendingOrderQuery);
+      rows = [];
+      await act(async () => { notification.callback(); });
+      assert.doesNotMatch(output(), /Cliente Teste/);
+      await act(async () => { pendingOrderQuery({ data: [order], error: null }); });
+      assert.doesNotMatch(output(), /Cliente Teste/);
+
+      rows = [order];
+      await act(async () => { notification.callback(); });
+      assert.match(output(), /Cliente Teste/);
+      await act(async () => statusCallback('CLOSED'));
+      assert.match(output(), /Atualização em tempo real indisponível/);
+      rows = [];
+      await act(async () => { for (const callback of [...intervals.values()]) callback(); });
+      assert.doesNotMatch(output(), /Cliente Teste/);
+      rows = [order];
+      await act(async () => { for (const callback of [...intervals.values()]) callback(); });
+      assert.match(output(), /Cliente Teste/);
+      rows = [];
+      await act(async () => statusCallback('SUBSCRIBED'));
+      assert.doesNotMatch(output(), /Cliente Teste/);
+      assert.doesNotMatch(output(), /Atualização em tempo real indisponível/);
+    } finally {
+      if (renderer) await act(async () => renderer.unmount());
+      supabase.from = original.from;
+      supabase.rpc = original.rpc;
+      supabase.channel = original.channel;
+      supabase.removeChannel = original.removeChannel;
+      supabase.auth.getSession = original.getSession;
+      supabase.auth.onAuthStateChange = original.onAuthStateChange;
+    }
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.fetch = previousFetch;
+    await server.close();
+    if (previousUrl === undefined) delete process.env.VITE_SUPABASE_URL;
+    else process.env.VITE_SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY;
+    else process.env.VITE_SUPABASE_ANON_KEY = previousKey;
+  }
+});
