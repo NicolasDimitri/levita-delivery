@@ -45,7 +45,7 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen, metr
         </button>
         {badge
           ? <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${BADGE_TONES[badge.tone]}`}>{badge.text}</span>
-          : !active && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${BADGE_TONES.neutral}`}>{status.label}</span>}
+          : !active && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${order.status === 'cancelado' ? BADGE_TONES.late : order.status === 'entregue' ? BADGE_TONES.online : BADGE_TONES.neutral}`}>{status.label}</span>}
       </div>
       <div className="mt-2">
         <DirectionBadge order={order} metrics={metrics} showMissingDistance horizontal />

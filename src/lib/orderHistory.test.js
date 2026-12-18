@@ -24,3 +24,11 @@ test('não inventa aceites e mantém a indicação de aceite da loja', () => {
   assert.deepEqual(history.map(entry => entry.text), ['Pedido recebido', 'Aguardando aceite da loja']);
   assert.equal(history[1].done, false);
 });
+
+test('distingue atribuição de aceite no histórico', () => {
+  const history = getOrderHistory({ status: 'pronto' }, [
+    { accepted_at: '2026-12-16T04:30:00Z', driver_name: 'Ana', assignment_type: 'assigned' },
+    { accepted_at: '2026-12-16T04:31:00Z', driver_name: 'Bia', assignment_type: 'accepted' }
+  ]);
+  assert.deepEqual(history.map(entry => entry.text), ['Entregador atribuído: Ana', 'Entrega aceita por Bia']);
+});

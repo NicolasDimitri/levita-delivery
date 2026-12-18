@@ -67,6 +67,27 @@ test('entregador vê distância e direção lado a lado e tempo no pedido dispon
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: new Date(Date.now() - 60000).toISOString() }), /Atrasado/);
     assert.match(render(AvailableOrderCard, { ...order, status: 'recebido' }), /Aceite da loja/);
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: null }), /Previsão indisponível/);
+    assert.match(render(DeliveryCard, order), /Previsão de entrega/);
+    assert.match(render(DeliveryCard, { ...order, delivery_date_time: new Date(Date.now() - 61000).toISOString() }), /Atrasado 1:[0-5][0-9]/);
+    assert.match(render(DeliveryCard, { ...order, delivery_date_time: null }), /Previsão indisponível/);
+  });
+
+});
+
+test('detalhes permitem atribuição e exibem histórico pré-carregado; finalizados têm cores distintas', async () => {
+  await withModules(({ OrderCard, OrderDetails }) => {
+    const renderDetail = order => renderToStaticMarkup(React.createElement(OrderDetails, { order, drivers: [], onClose() {} }));
+    const html = renderDetail({
+      ...base, order_driver_acceptances: [
+        { accepted_at: base.created_at, driver_name: 'Ana', assignment_type: 'assigned' }
+      ]
+    });
+    assert.match(html, /Atribuir entregador/);
+    assert.match(html, /Entregador atribuído: Ana/);
+    assert.doesNotMatch(renderDetail({ ...base, driver_id: 'driver' }), />Atribuir entregador</);
+    const renderCard = status => renderToStaticMarkup(React.createElement(OrderCard, { order: { ...base, status }, drivers: [] }));
+    assert.match(renderCard('cancelado'), /bg-\[#FDE7E4\] text-\[#B42318\][^>]*>Cancelado/);
+    assert.match(renderCard('entregue'), /bg-\[#E3F4EA\] text-\[#0F6B3C\][^>]*>Concluído/);
   });
 });
 

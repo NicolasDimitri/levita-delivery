@@ -1,4 +1,4 @@
--- Run on a test database after migration_available_order_metadata.sql.
+-- Run on a test database after migration_order_driver_assignment_history.sql.
 begin;
 
 insert into auth.users(id) values
@@ -9,9 +9,9 @@ insert into public.profiles(id, role, name) values
   ('d0000000-0000-0000-0000-000000000002', 'admin', 'Admin teste');
 update public.delivery_support_settings set is_open = true, driver_id = null where id = true;
 insert into public.orders(id, ifood_order_id, merchant_id, customer_name, payment_category,
-                          latitude, longitude, delivery_date_time)
+                          latitude, longitude, delivery_date_time, subtotal)
 values ('d1000000-0000-0000-0000-000000000001', 'metadata-test', 'test', 'Teste', 'online',
-        -7.2, -35.8, '2026-12-16 12:00:00+00');
+        -7.2, -35.8, '2026-12-16 12:00:00+00', '{"createdAt":"2026-12-16T11:00:00Z"}');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'd0000000-0000-0000-0000-000000000001', true);
@@ -24,6 +24,7 @@ begin
       and longitude = -35.8::double precision
       and created_at is not null
       and delivery_date_time = '2026-12-16 12:00:00+00'::timestamptz
+      and order_created_at = '2026-12-16T11:00:00Z'
   ) then
     raise exception 'O entregador deve receber coordenadas e horários do pedido disponível.';
   end if;

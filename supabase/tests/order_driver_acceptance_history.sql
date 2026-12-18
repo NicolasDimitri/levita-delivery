@@ -1,4 +1,4 @@
--- Run on a test database after migration_order_driver_acceptance_history.sql.
+-- Run on a test database after migration_order_driver_assignment_history.sql.
 begin;
 
 insert into auth.users(id) values
@@ -37,12 +37,28 @@ select set_config('request.jwt.claim.sub', 'e0000000-0000-0000-0000-000000000001
 do $$
 begin
   if (select count(*) from public.order_driver_acceptances
-      where order_id = 'e1000000-0000-0000-0000-000000000001') <> 2
-     or not exists (select 1 from public.order_driver_acceptances where driver_name = 'Ana')
-     or not exists (select 1 from public.order_driver_acceptances where driver_name = 'Bia') then
-    raise exception 'Devem ser preservados os dois aceites, sem registrar a atribuição administrativa.';
+      where order_id = 'e1000000-0000-0000-0000-000000000001') <> 3
+     or not exists (select 1 from public.order_driver_acceptances where driver_name = 'Ana' and assignment_type = 'accepted')
+     or not exists (select 1 from public.order_driver_acceptances where driver_name = 'Bia' and assignment_type = 'accepted')
+     or not exists (select 1 from public.order_driver_acceptances where driver_name = 'Ana' and assignment_type = 'assigned') then
+    raise exception 'Devem ser preservados os dois aceites e a atribuição administrativa.';
   end if;
 end;
 $$;
 reset role;
+
+update public.delivery_support_settings set is_open = false, driver_id = 'e0000000-0000-0000-0000-000000000003' where id = true;
+insert into public.orders(id, ifood_order_id, merchant_id, customer_name, payment_category)
+values ('e1000000-0000-0000-0000-000000000002', 'assignment-history-test', 'test', 'Teste', 'online');
+do $$
+begin
+  if not exists (
+    select 1 from public.order_driver_acceptances
+    where order_id = 'e1000000-0000-0000-0000-000000000002'
+      and driver_name = 'Bia' and assignment_type = 'assigned'
+  ) then
+    raise exception 'A atribuição automática do apoio deve constar no histórico.';
+  end if;
+end;
+$$;
 rollback;
