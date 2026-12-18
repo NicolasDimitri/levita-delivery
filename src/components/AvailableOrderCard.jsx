@@ -4,7 +4,7 @@ import { Button, Badge, ErrorMsg } from '../lib/ui';
 import { supabase } from '../supabaseClient';
 import DirectionBadge from './DirectionBadge';
 
-export default function AvailableOrderCard({ order, onAccepted }) {
+export default function AvailableOrderCard({ order, metrics, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
@@ -38,7 +38,7 @@ export default function AvailableOrderCard({ order, onAccepted }) {
         <Badge color={status.color}>{status.label}</Badge>
       </div>
 
-      <DirectionBadge order={order} />
+      <DirectionBadge order={order} metrics={metrics} />
 
       {order.order_items?.length > 0 && (
         <details className="text-xs text-gray-600">

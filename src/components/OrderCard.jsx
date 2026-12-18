@@ -15,7 +15,7 @@ function getCancellationCode(reason) {
   return reason.cancelCodeId ?? reason.cancellationCode ?? reason.code ?? reason.id ?? '';
 }
 
-export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
+export default function OrderCard({ order, drivers, onChanged, routeGroup, metrics }) {
   const { call } = useApi();
   const [loadingKey, setLoadingKey] = useState(null);
   const [showDriverSelector, setShowDriverSelector] = useState(false);
@@ -157,7 +157,7 @@ export default function OrderCard({ order, drivers, onChanged, routeGroup }) {
         </div>
         <span className="shrink-0 whitespace-nowrap"><Badge color={order.status === 'recebido' ? 'blue' : order.status === 'em_rota' ? 'teal' : status.color}>{order.status === 'recebido' ? 'Novo' : status.label}</Badge></span>
       </div>
-      <DirectionBadge order={order} routeGroup={routeGroup} />
+      <DirectionBadge order={order} routeGroup={routeGroup} metrics={metrics} />
       <p className="break-words text-sm text-[#68696e]">
         {order.manual_navigation_address || order.route_label || [order.street, order.street_number, order.neighborhood].filter(Boolean).join(', ') || 'Endereço não informado'}
       </p>

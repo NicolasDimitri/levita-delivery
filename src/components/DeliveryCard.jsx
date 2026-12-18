@@ -9,7 +9,7 @@ import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
 
-export default function DeliveryCard({ order, navigationApp, onChanged, currentDistanceKm }) {
+export default function DeliveryCard({ order, navigationApp, onChanged, currentDistanceKm, metrics }) {
   const [copied, setCopied] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
@@ -110,7 +110,7 @@ export default function DeliveryCard({ order, navigationApp, onChanged, currentD
         </div>
       </div>
 
-      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} />
+      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} metrics={metrics} />
 
       <div className={`mb-3 grid gap-2 ${order.status === 'em_rota' && order.delivery_date_time ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {order.status === 'em_rota' && order.delivery_date_time && (

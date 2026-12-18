@@ -59,7 +59,9 @@ export default function DriverPage() {
   const [routeDistanceResult, setRouteDistanceResult] = useState(null);
   const [recalculatingDistances, setRecalculatingDistances] = useState(false);
   const [routeDistanceError, setRouteDistanceError] = useState('');
+  const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const balanceRequest = useRef(0);
+  const routeMetricsRequest = useRef(0);
 
   const loadOrders = useCallback(async () => {
     const { data, error } = await supabase
@@ -75,8 +77,9 @@ export default function DriverPage() {
     }
     setOrdersError('');
     setOrders(data || []);
+    loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota').map(order => order.id));
     setLoading(false);
-  }, [session]);
+  }, [session, loadStoreRouteMetrics]);
 
   const loadAvailableOrders = useCallback(async () => {
     const [{ data, error }, { data: directions, error: directionsError }] = await Promise.all([
@@ -90,11 +93,34 @@ export default function DriverPage() {
     }
     setAvailableOrdersError('');
     const coordinatesById = new Map((directions || []).map(row => [row.id, row]));
-    setAvailableOrders((data || []).map(order => ({
+    const loadedOrders = (data || []).map(order => ({
       ...order,
       ...(coordinatesById.get(order.id) || {})
-    })));
-  }, []);
+    }));
+    setAvailableOrders(loadedOrders);
+    loadStoreRouteMetrics(loadedOrders.map(order => order.id));
+  }, [loadStoreRouteMetrics]);
+
+  const loadStoreRouteMetrics = useCallback(async (orderIds) => {
+    const ids = [...new Set((orderIds || []).filter(Boolean))].slice(0, 3);
+    if (ids.length === 0) {
+      setStoreRouteMetrics({});
+      return;
+    }
+    const requestId = ++routeMetricsRequest.current;
+    try {
+      const response = await call('/api/driver/request-withdrawal', {
+        body: { action: 'get_store_metrics', orderIds: ids }
+      });
+      if (requestId !== routeMetricsRequest.current) return;
+      setStoreRouteMetrics(Object.fromEntries(
+        (response.metrics || []).map(metric => [metric.orderId, metric])
+      ));
+    } catch (error) {
+      if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
+      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+    }
+  }, [call]);
 
   const loadFinishedOrders = useCallback(async () => {
     const { data } = await supabase
@@ -228,6 +254,9 @@ export default function DriverPage() {
   const currentRouteDistances = routeDistanceResult?.signature === routeDistanceSignature
     ? routeDistanceResult.distances
     : {};
+  const currentRouteDurations = routeDistanceResult?.signature === routeDistanceSignature
+    ? routeDistanceResult.durations
+    : {};
   const planValid = routePlan && routeOrders.every(order => routePlan.keys[order.id] === routeOrderKey(order));
   const orderedRouteOrders = planValid
     ? [...routeOrders].sort((a, b) => routePlan.ids.indexOf(a.id) - routePlan.ids.indexOf(b.id))
@@ -292,7 +321,10 @@ export default function DriverPage() {
       });
       setRouteDistanceResult({
         signature,
-        distances: Object.fromEntries(response.distances.map(item => [item.orderId, item.distanceKm]))
+        distances: Object.fromEntries(response.distances.map(item => [item.orderId, item.distanceKm])),
+        durations: Object.fromEntries((response.metrics || response.distances || []).map(item =>
+          [item.orderId, item.durationMinutes]
+        ))
       });
     } catch (error) {
       setRouteDistanceError(error.message);
@@ -372,6 +404,7 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
+                    metrics={storeRouteMetrics[order.id]}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -469,6 +502,11 @@ export default function DriverPage() {
                   order={o}
                   navigationApp={navigationApp}
                   currentDistanceKm={currentRouteDistances[o.id]}
+                  metrics={{
+                    ...(storeRouteMetrics[o.id] || {}),
+                    ...(Number.isFinite(currentRouteDistances[o.id]) ? { distanceKm: currentRouteDistances[o.id] } : {}),
+                    ...(Number.isFinite(currentRouteDurations[o.id]) ? { durationMinutes: currentRouteDurations[o.id] } : {})
+                  }}
                   onChanged={loadOrders}
                 />
               ))}

@@ -59,8 +59,31 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const balanceRequest = useRef(0);
   const summaryRequest = useRef(0);
+  const routeMetricsRequest = useRef(0);
+
+  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
+    const ids = [...new Set((ordersToMeasure || []).map(order => order.id).filter(Boolean))].slice(0, 6);
+    if (ids.length === 0) {
+      setStoreRouteMetrics({});
+      return;
+    }
+    const requestId = ++routeMetricsRequest.current;
+    try {
+      const response = await call('/api/driver/request-withdrawal', {
+        body: { action: 'get_store_metrics', orderIds: ids }
+      });
+      if (requestId !== routeMetricsRequest.current) return;
+      setStoreRouteMetrics(Object.fromEntries(
+        (response.metrics || []).map(metric => [metric.orderId, metric])
+      ));
+    } catch (error) {
+      if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
+      console.error('Não foi possível calcular distância e tempo dos pedidos', error);
+    }
+  }, [call]);
 
   const loadOrders = useCallback(async () => {
     const { data, error } = await supabase
@@ -73,9 +96,10 @@ export default function AdminPage() {
     } else {
       setOrdersError('');
       setOrders(data || []);
+      loadStoreRouteMetrics(data || []);
     }
     setLoading(false);
-  }, []);
+  }, [loadStoreRouteMetrics]);
 
   const loadFinalOrders = useCallback(async () => {
     const { data } = await supabase
@@ -393,7 +417,7 @@ export default function AdminPage() {
                       {colOrders.length === 0
                         ? <EmptyState message="Nenhum pedido aqui" />
                         : <div className="space-y-3">
-                            {colOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} onChanged={loadOrders} />)}
+                            {colOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} metrics={storeRouteMetrics[o.id]} onChanged={loadOrders} />)}
                           </div>
                       }
                     </div>

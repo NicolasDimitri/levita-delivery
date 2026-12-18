@@ -1,16 +1,29 @@
 import { getDeliveryDirection } from '../../lib/deliveryDirection.js';
-import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
 import { Badge } from '../lib/ui';
 
 function formatDistance(distanceKm) {
   return `${distanceKm.toFixed(1).replace('.', ',')} km`;
 }
 
-export default function DirectionBadge({ order, currentDistanceKm }) {
+function formatDuration(durationMinutes) {
+  const minutes = Math.max(1, Math.round(durationMinutes));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remaining = minutes % 60;
+  return remaining ? `${hours} h ${remaining} min` : `${hours} h`;
+}
+
+export default function DirectionBadge({ order, currentDistanceKm, metrics }) {
   const direction = getDeliveryDirection(order);
-  const approximateDistance = getStoreToOrderDistance(order);
   const hasCurrentDistance = Number.isFinite(currentDistanceKm);
-  const distanceKm = hasCurrentDistance ? currentDistanceKm : approximateDistance?.distanceKm;
+  const distanceKm = hasCurrentDistance
+    ? currentDistanceKm
+    : Number.isFinite(metrics?.distanceKm)
+      ? metrics.distanceKm
+      : undefined;
+  const durationMinutes = Number.isFinite(metrics?.durationMinutes)
+    ? metrics.durationMinutes
+    : undefined;
   const distanceColor = distanceKm === undefined
     ? 'gray'
     : distanceKm <= 2
@@ -20,20 +33,25 @@ export default function DirectionBadge({ order, currentDistanceKm }) {
         : 'red';
   const distanceTitle = hasCurrentDistance
     ? 'Distância de rota recalculada a partir da última entrega concluída ou da loja.'
-    : 'Estimativa em linha reta desde a loja, usando coordenadas originais do iFood. Use Recalcular para atualizar pela rota.';
+    : 'Distância aproximada da rota padrão desde a loja.';
 
   return (
-    <div className="flex flex-col items-start gap-2">
+    <div className="flex flex-row flex-wrap items-center gap-2">
       <Badge color={direction?.color || 'gray'}>
         {direction
-          ? <>Direção: {direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
+          ? <>{direction.name} {direction.arrow && <span aria-hidden="true">{direction.arrow}</span>}</>
           : 'Direção indisponível'}
       </Badge>
       {distanceKm !== undefined && (
         <span title={distanceTitle}>
           <Badge color={distanceColor}>
-            {hasCurrentDistance ? 'Distância' : 'Distância aprox.'}: {formatDistance(distanceKm)}
+            {formatDistance(distanceKm)}
           </Badge>
+        </span>
+      )}
+      {durationMinutes !== undefined && (
+        <span title="Tempo estimado da rota mais curta desde a loja ou da última entrega concluída.">
+          <Badge color="blue">{formatDuration(durationMinutes)}</Badge>
         </span>
       )}
     </div>
