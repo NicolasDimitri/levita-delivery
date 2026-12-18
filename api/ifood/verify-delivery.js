@@ -100,7 +100,10 @@ export function createVerifyDeliveryHandler({
       try {
         saved = openDeliveryToken(storedCodeCredential, 'stored-code');
       } catch {
-        return res.status(400).json({ error: 'Credencial do código salvo inválida ou expirada. Atualize a tela.' });
+        return res.status(400).json({
+          error: 'Credencial do código salvo inválida ou expirada. Atualize o código salvo.',
+          errorCode: 'STORED_CODE_CREDENTIAL_INVALID'
+        });
       }
       if (saved.orderId !== order.id || saved.requesterId !== requesterId ||
           saved.driverId !== order.driver_id || saved.customerId !== order.ifood_customer_id) {

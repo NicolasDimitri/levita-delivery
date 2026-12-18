@@ -22,6 +22,7 @@ async function callApi(path, options = {}) {
   if (!res.ok) {
     const error = new Error(json.error || 'Erro na requisição');
     error.uncertain = Boolean(json.uncertain);
+    error.errorCode = json.errorCode;
     error.responseReceived = true;
     throw error;
   }
@@ -37,6 +38,8 @@ export function DeliveryConfirmationProgress({ phase, error, onRetry, onCheck, o
       <>
         <p role="alert" className="mb-4 text-sm text-red-700">{error || 'Não foi possível determinar se o iFood confirmou o código. Confira a situação antes de tentar novamente.'}</p>
         <button type="button" onClick={onCheck} className="w-full rounded-lg bg-brand-500 py-2 text-sm font-semibold text-white">Verificar situação</button>
+        <p className="mt-3 text-sm text-gray-600">Sair não confirma a entrega. Confira a situação antes de reenviar o código.</p>
+        <button type="button" onClick={onClose} className="mt-2 w-full rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-600">Sair sem confirmar</button>
       </>
     );
   }
@@ -63,8 +66,14 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   const [error, setError] = useState('');
   const [listening, setListening] = useState(false);
   const [phase, setPhase] = useState('checking');
+  const [savedCredential, setSavedCredential] = useState(storedCodeCredential || null);
+  const [needsCredentialRefresh, setNeedsCredentialRefresh] = useState(false);
+  const [refreshingCredential, setRefreshingCredential] = useState(false);
+  const [credentialMessage, setCredentialMessage] = useState('');
   const receiptRef = useRef(null);
   const notifiedRef = useRef(false);
+  const credentialRef = useRef(storedCodeCredential || null);
+  const refreshRequestRef = useRef(0);
 
   function finish() {
     setPhase('complete');
@@ -99,6 +108,43 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   useEffect(() => {
     checkStatus({ initial: true });
   }, [order.id]);
+
+  async function refreshSavedCode({ explicit = false } = {}) {
+    const requestId = ++refreshRequestRef.current;
+    if (explicit) setRefreshingCredential(true);
+    try {
+      const result = await callApi(`/api/ifood/order-meta?orderId=${encodeURIComponent(order.id)}`, { method: 'GET' });
+      if (requestId !== refreshRequestRef.current) return;
+      const credential = result.hasStoredCode ? result.storedCodeCredential || null : null;
+      credentialRef.current = credential;
+      setSavedCredential(credential);
+      setNeedsCredentialRefresh(false);
+      setCredentialMessage(credential ? '' : 'Não há código salvo disponível. Digite o código do cliente.');
+    } catch {
+      if (requestId === refreshRequestRef.current) {
+        setCredentialMessage(explicit
+          ? 'Não foi possível atualizar o código salvo. Tente novamente ou digite o código.'
+          : 'Não foi possível renovar o acesso ao código salvo. Se expirar, atualize-o ou digite o código.');
+      }
+    } finally {
+      if (requestId === refreshRequestRef.current) setRefreshingCredential(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!hasStoredCode || phase !== 'entry') return undefined;
+    refreshSavedCode();
+    const intervalId = window.setInterval(() => refreshSavedCode(), 5 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshSavedCode();
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      refreshRequestRef.current++;
+      window.clearInterval(intervalId);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [hasStoredCode, phase, order.id]);
 
   useEffect(() => {
     if (phase !== 'confirmed') return undefined;
@@ -243,6 +289,7 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   async function handleConfirm({ useStoredCode }) {
     setLoading(true);
     setError('');
+    const credentialUsed = useStoredCode ? credentialRef.current : undefined;
     try {
       const result = await callApi('/api/ifood/verify-delivery', {
         method: 'POST',
@@ -250,7 +297,7 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
           orderId: order.id,
           code: useStoredCode ? undefined : code,
           useStoredCode,
-          storedCodeCredential: useStoredCode ? storedCodeCredential : undefined
+          storedCodeCredential: credentialUsed
         })
       });
 
@@ -267,11 +314,19 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
         setPhase('confirmed');
       }
     } catch (err) {
-      setError(
-        err.message?.includes('Confirmation code is invalid')
-          ? INVALID_DELIVERY_CODE_MESSAGE
-          : err.message || 'Não foi possível confirmar a entrega. Tente novamente.'
-      );
+      if (useStoredCode && err.errorCode === 'STORED_CODE_CREDENTIAL_INVALID') {
+        const refreshed = credentialRef.current && credentialRef.current !== credentialUsed;
+        setNeedsCredentialRefresh(!refreshed);
+        setCredentialMessage(refreshed
+          ? 'O código salvo foi atualizado. Confirme novamente.'
+          : 'O acesso ao código salvo expirou ou é inválido. Atualize para continuar.');
+      } else {
+        setError(
+          err.message?.includes('Confirmation code is invalid')
+            ? INVALID_DELIVERY_CODE_MESSAGE
+            : err.message || 'Não foi possível confirmar a entrega. Tente novamente.'
+        );
+      }
       setLoading(false);
       if (err.uncertain || !err.responseReceived) setPhase('uncertain');
     }
@@ -343,10 +398,21 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
             {loading ? 'Confirmando...' : 'Confirmar'}
           </button>
         </div>
-        {hasStoredCode && (
+        {credentialMessage && <p role="status" className="mt-3 text-sm text-amber-700">{credentialMessage}</p>}
+        {needsCredentialRefresh && (
+          <button
+            type="button"
+            onClick={() => refreshSavedCode({ explicit: true })}
+            disabled={loading || refreshingCredential}
+            className="mt-2 w-full rounded-lg border border-amber-500 py-2 text-sm font-medium text-amber-800 disabled:opacity-60"
+          >
+            {refreshingCredential ? 'Atualizando...' : 'Atualizar código salvo'}
+          </button>
+        )}
+        {hasStoredCode && savedCredential && (
           <button
             onClick={() => handleConfirm({ useStoredCode: true })}
-            disabled={loading}
+            disabled={loading || needsCredentialRefresh}
             className="mt-2 w-full rounded-lg bg-green-600 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
           >
             {loading ? 'Confirmando...' : 'Confirmar entrega sem código'}
