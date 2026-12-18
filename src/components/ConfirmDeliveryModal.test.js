@@ -49,11 +49,10 @@ test('exibe sucesso ao confirmar no iFood e agenda finalização sem depender do
     const { supabase } = await server.ssrLoadModule('/src/supabaseClient.js');
     const originalGetSession = supabase.auth.getSession;
     supabase.auth.getSession = async () => ({ data: { session: { access_token: 'test-token' } } });
-    const timers = new Map();
+    const frames = new Map();
     let id = 0;
     globalThis.window = {
-      setTimeout: callback => { timers.set(++id, callback); return id; },
-      clearTimeout() {}
+      requestAnimationFrame: callback => { frames.set(++id, callback); return id; }
     };
     const calls = [];
     globalThis.fetch = async (_url, options) => {
@@ -83,12 +82,20 @@ test('exibe sucesso ao confirmar no iFood e agenda finalização sem depender do
     assert.equal(calls.filter(call => call.action === 'status').length, 0);
     assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
     assert.equal(confirmed, 0);
+    assert.equal(frames.size, 1);
 
     await act(async () => button('Fechar').props.onClick());
     await act(async () => renderer.unmount());
-    const [timerId, sendFinalization] = timers.entries().next().value;
-    timers.delete(timerId);
-    await act(async () => sendFinalization());
+    const [firstId, firstFrame] = frames.entries().next().value;
+    frames.delete(firstId);
+    await act(async () => firstFrame());
+    assert.equal(confirmed, 0);
+    assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
+    assert.equal(frames.size, 1);
+    const [secondId, secondFrame] = frames.entries().next().value;
+    frames.delete(secondId);
+    await act(async () => secondFrame());
+    assert.equal(frames.size, 0);
     assert.equal(confirmed, 1);
     assert.equal(calls.filter(call => call.action === 'finalize').length, 1);
     assert.equal(calls.filter(call => !call.action).length, 1);
@@ -122,9 +129,9 @@ test('progresso antigo pendente mostra sucesso e segue sem reenviar código ao i
     const { supabase } = await server.ssrLoadModule('/src/supabaseClient.js');
     const originalGetSession = supabase.auth.getSession;
     supabase.auth.getSession = async () => ({ data: { session: { access_token: 'test-token' } } });
-    const timers = new Map();
-    let timerId = 0;
-    globalThis.window = { setTimeout: callback => { timers.set(++timerId, callback); return timerId; } };
+    const frames = new Map();
+    let frameId = 0;
+    globalThis.window = { requestAnimationFrame: callback => { frames.set(++frameId, callback); return frameId; } };
     const calls = [];
     globalThis.fetch = async (_url, options) => {
       const body = JSON.parse(options.body);
@@ -147,8 +154,14 @@ test('progresso antigo pendente mostra sucesso e segue sem reenviar código ao i
     assert.equal(calls.filter(call => !call.action).length, 1);
     assert.equal(calls.filter(call => call.action === 'status').length, 0);
 
-    const [, finalize] = timers.entries().next().value;
-    await act(async () => finalize());
+    const [firstId, firstFrame] = frames.entries().next().value;
+    frames.delete(firstId);
+    await act(async () => firstFrame());
+    assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
+    assert.match(JSON.stringify(renderer.toJSON()), /Entrega concluída com sucesso/);
+    const [secondId, secondFrame] = frames.entries().next().value;
+    frames.delete(secondId);
+    await act(async () => secondFrame());
     assert.equal(calls.filter(call => call.action === 'finalize').length, 1);
     assert.equal(calls.find(call => call.action === 'finalize').receipt, null);
     assert.match(JSON.stringify(renderer.toJSON()), /Entrega concluída com sucesso/);
@@ -236,6 +249,7 @@ test('renova credencial enquanto o modal fica aberto sem consultar no clique nor
         return id;
       },
       clearInterval: timer => intervals.delete(timer),
+      requestAnimationFrame: () => ++id,
       setTimeout: () => ++id,
       clearTimeout() {}
     };
