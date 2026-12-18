@@ -8,7 +8,7 @@ import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
 
-export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, currentDistanceKm }) {
+export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, currentDistanceKm, metrics }) {
   const [copied, setCopied] = useState(false);
   const [hasStoredCode, setHasStoredCode] = useState(false);
   const { call } = useApi();
@@ -109,7 +109,7 @@ export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, 
         </div>
       </div>
 
-      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} horizontal />
+      <DirectionBadge order={order} currentDistanceKm={currentDistanceKm} metrics={metrics} horizontal />
 
       <div className={`mb-3 grid gap-2 ${order.status === 'em_rota' && order.delivery_date_time ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {order.status === 'em_rota' && order.delivery_date_time && (

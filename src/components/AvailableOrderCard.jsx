@@ -6,7 +6,7 @@ import DirectionBadge from './DirectionBadge';
 import { BADGE_TONES, getTimeBadge } from '../lib/orderView';
 import { useNow } from '../lib/useNow';
 
-export default function AvailableOrderCard({ order, onAccepted }) {
+export default function AvailableOrderCard({ order, metrics, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
   const status = ORDER_STATUS[order.status] ?? ORDER_STATUS.recebido;
@@ -52,7 +52,7 @@ export default function AvailableOrderCard({ order, onAccepted }) {
         </div>
       </div>
 
-      <DirectionBadge order={order} horizontal />
+      <DirectionBadge order={order} metrics={metrics} horizontal />
 
       {order.order_items?.length > 0 && (
         <details className="text-xs text-gray-600">
