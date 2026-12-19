@@ -192,8 +192,11 @@ export default function AdminPage() {
       return;
     }
     setFinalOrdersError('');
-    setFinalOrders(data || []);
-  }, []);
+    const orders = data || [];
+    await loadStoreRouteMetrics(orders);
+    if (requestId !== finalOrdersRequest.current) return;
+    setFinalOrders(orders);
+  }, [loadStoreRouteMetrics]);
 
   const loadTodaySummary = useCallback(async () => {
     const requestId = ++summaryRequest.current;
@@ -553,7 +556,13 @@ export default function AdminPage() {
           {finalOrders.length === 0
             ? <EmptyState message="Nenhum pedido finalizado ainda." />
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {finalOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />)}
+                {finalOrders.map(o => {
+                  const entry = storeRouteMetrics[o.id];
+                  const matchesOrder = entry?.key === routeMetricsKey(o);
+                  return <OrderCard key={o.id} order={o}
+                    metrics={matchesOrder ? entry.metrics : undefined}
+                    drivers={drivers} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
+                })}
               </div>}
           </>
         )}

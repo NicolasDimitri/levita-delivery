@@ -366,7 +366,7 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     assert.ok(!withCoordinates.includes('Distância aprox.:'));
 
     const withMetrics = renderToStaticMarkup(React.createElement(OrderCard, {
-      order: { ...base, latitude: -7.2, longitude: -35.8 },
+      order: { ...base, status: 'entregue', latitude: -7.2, longitude: -35.8 },
       metrics: { distanceKm: 4.3, durationMinutes: 15 },
       drivers: []
     }));
