@@ -68,6 +68,8 @@ export default function AdminPage() {
   const [balanceError, setBalanceError] = useState('');
   const [loading, setLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
+  const [routeMetricsBackfillBusy, setRouteMetricsBackfillBusy] = useState(false);
+  const [routeMetricsBackfillMessage, setRouteMetricsBackfillMessage] = useState('');
   const [finalOrdersError, setFinalOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
@@ -79,11 +81,10 @@ export default function AdminPage() {
   const finalOrdersRequest = useRef(0);
 
   const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
-    const orders = (ordersToMeasure || []).filter(order => order?.id).slice(0, 6);
+    const orders = (ordersToMeasure || []).filter(order => order?.id);
     if (!orders.length) return;
     const requestId = ++routeMetricsRequestId.current;
     orders.forEach(order => { routeMetricsRequests.current[order.id] = requestId; });
-    const measurableOrders = orders.filter(order => routeMetricsKey(order));
     setStoreRouteMetrics(previous => {
       const next = { ...previous };
       orders.forEach(order => {
@@ -94,43 +95,41 @@ export default function AdminPage() {
       });
       return next;
     });
-    if (!measurableOrders.length) return;
-    try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: measurableOrders.map(order => order.id) }
-      });
-      setStoreRouteMetrics(previous => {
-        const next = { ...previous };
+    for (let start = 0; start < orders.length; start += 6) {
+      const batch = orders.slice(start, start + 6);
+      try {
+        const response = await call('/api/driver/request-withdrawal', {
+          body: { action: 'get_store_metrics', orderIds: batch.map(order => order.id) }
+        });
         const metricsById = new Map((response.metrics || []).map(metric => [metric.orderId, metric]));
-        measurableOrders.forEach(order => {
-          if (routeMetricsRequests.current[order.id] === requestId) {
+        setStoreRouteMetrics(previous => {
+          const next = { ...previous };
+          batch.forEach(order => {
+            if (routeMetricsRequests.current[order.id] !== requestId) return;
+            const key = routeMetricsKey(order);
+            const existing = next[order.id];
             const metric = metricsById.get(order.id);
-            const key = routeMetricsKey(order);
-            const existing = next[order.id];
-            next[order.id] = metric
-              ? { key, metrics: metric }
-              : existing?.key === key && existing.metrics
-                ? existing
-                : { key };
-          }
+            next[order.id] = {
+              key,
+              metrics: metric || (existing?.key === key ? existing.metrics : undefined)
+            };
+          });
+          return next;
         });
-        return next;
-      });
-    } catch (error) {
-      setStoreRouteMetrics(previous => {
-        const next = { ...previous };
-        measurableOrders.forEach(order => {
-          if (routeMetricsRequests.current[order.id] === requestId) {
-            const key = routeMetricsKey(order);
-            const existing = next[order.id];
-            next[order.id] = existing?.key === key && existing.metrics
-              ? existing
-              : { key };
-          }
+      } catch (error) {
+        setStoreRouteMetrics(previous => {
+          const next = { ...previous };
+          batch.forEach(order => {
+            if (routeMetricsRequests.current[order.id] === requestId) {
+              const key = routeMetricsKey(order);
+              const existing = next[order.id];
+              if (!existing || existing.key !== key) next[order.id] = { key };
+            }
+          });
+          return next;
         });
-        return next;
-      });
-      console.error('Não foi possível carregar métricas de rota dos pedidos', error);
+        console.error('Não foi possível carregar métricas de rota dos pedidos', error);
+      }
     }
   }, [call]);
 
@@ -146,11 +145,39 @@ export default function AdminPage() {
       setOrdersError('Não foi possível atualizar os pedidos. Verifique a conexão e tente novamente.');
     } else {
       setOrdersError('');
+      await loadStoreRouteMetrics(data || []);
+      if (requestId !== ordersRequest.current) return;
       setOrders(data || []);
-      loadStoreRouteMetrics(data || []);
     }
     setLoading(false);
   }, [loadStoreRouteMetrics]);
+
+  async function backfillMissingRouteMetrics() {
+    const missing = orders.filter(order =>
+      routeMetricsKey(order) && storeRouteMetrics[order.id]?.key === routeMetricsKey(order) &&
+      !storeRouteMetrics[order.id]?.metrics && order.status !== 'cancelado'
+    );
+    if (!missing.length) return;
+
+    setRouteMetricsBackfillBusy(true);
+    setRouteMetricsBackfillMessage('');
+    try {
+      let updated = 0;
+      for (let start = 0; start < missing.length; start += 6) {
+        const batch = missing.slice(start, start + 6);
+        const result = await call('/api/driver/request-withdrawal', {
+          body: { action: 'backfill_store_metrics', orderIds: batch.map(order => order.id) }
+        });
+        updated += result.metrics?.length || 0;
+      }
+      await loadOrders();
+      setRouteMetricsBackfillMessage(`${updated} pedido(s) processado(s).`);
+    } catch (error) {
+      setRouteMetricsBackfillMessage(`Não foi possível calcular as métricas antigas: ${error.message}`);
+    } finally {
+      setRouteMetricsBackfillBusy(false);
+    }
+  }
 
   const loadFinalOrders = useCallback(async () => {
     const requestId = ++finalOrdersRequest.current;
@@ -255,6 +282,12 @@ export default function AdminPage() {
 
   const hasPendingDispatch = orders.some(order =>
     order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
+  );
+  const missingRouteMetrics = orders.filter(order =>
+    routeMetricsKey(order) && (
+      storeRouteMetrics[order.id]?.key !== routeMetricsKey(order) ||
+      !storeRouteMetrics[order.id]?.metrics
+    )
   );
 
   useEffect(() => {
@@ -468,6 +501,21 @@ export default function AdminPage() {
               ((['recebido', 'em_preparo', 'pronto'].includes(order.status) && !order.ifood_dispatched_at) ||
                (order.status === 'em_rota' && order.ifood_dispatched_at))
             )} />
+            {!loading && missingRouteMetrics.length > 0 && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm text-amber-900">
+                  {missingRouteMetrics.length} pedido(s) antigo(s) sem métricas de rota.
+                </p>
+                <button type="button" onClick={backfillMissingRouteMetrics}
+                  disabled={routeMetricsBackfillBusy}
+                  className="mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
+                  {routeMetricsBackfillBusy ? 'Calculando métricas...' : 'Calcular métricas antigas'}
+                </button>
+                {routeMetricsBackfillMessage && (
+                  <p role="status" className="mt-2 text-sm text-amber-900">{routeMetricsBackfillMessage}</p>
+                )}
+              </div>
+            )}
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
               : <div className="grid items-start gap-4 lg:grid-cols-4">

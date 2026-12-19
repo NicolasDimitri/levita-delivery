@@ -38,7 +38,7 @@ export default function DirectionBadge({
           : 'Direção indisponível'}
       </Badge>
       {distanceKm !== null && (
-        <Badge color={distanceColor} title="Distância e tempo estimados para a mesma rota.">
+        <Badge color={distanceColor} title="Distância aproximada padrão; o tempo estimado usa a rota mais curta.">
           {formatDistance(distanceKm)}
         </Badge>
       )}

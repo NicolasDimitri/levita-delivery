@@ -113,21 +113,6 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
     }
   }
 
-  useEffect(() => {
-    if (!hasStoredCode || phase !== 'entry') return undefined;
-    refreshSavedCode();
-    const intervalId = window.setInterval(() => refreshSavedCode(), 5 * 60 * 1000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refreshSavedCode();
-    };
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      refreshRequestRef.current++;
-      window.clearInterval(intervalId);
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [hasStoredCode, phase, order.id]);
-
   const SpeechRecognitionApi =
     typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 

@@ -224,7 +224,7 @@ test('resultado incerto não consulta status nem reenvia o código', async () =>
   }
 });
 
-test('renova credencial enquanto o modal fica aberto sem consultar no clique normal', async () => {
+test('usa a credencial já carregada sem buscar o código novamente ao abrir ou confirmar', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -239,35 +239,20 @@ test('renova credencial enquanto o modal fica aberto sem consultar no clique nor
     const { supabase } = await server.ssrLoadModule('/src/supabaseClient.js');
     const originalGetSession = supabase.auth.getSession;
     supabase.auth.getSession = async () => ({ data: { session: { access_token: 'test-token' } } });
-    const intervals = new Map();
-    const listeners = new Map();
     let id = 0;
     globalThis.window = {
-      setInterval: (callback, delay) => {
-        assert.equal(delay, 5 * 60 * 1000);
-        intervals.set(++id, callback);
-        return id;
-      },
-      clearInterval: timer => intervals.delete(timer),
       requestAnimationFrame: () => ++id,
       setTimeout: () => ++id,
       clearTimeout() {}
     };
-    globalThis.document = {
-      visibilityState: 'visible',
-      addEventListener: (event, callback) => listeners.set(event, callback),
-      removeEventListener: event => listeners.delete(event)
-    };
+    globalThis.document = {};
     const calls = [];
-    let credentialNumber = 0;
     globalThis.fetch = async (url, options) => {
       calls.push({ url, options });
-      if (options.method === 'GET') {
-        return Response.json({ hasStoredCode: true, storedCodeCredential: `opaque-${++credentialNumber}` });
-      }
+      assert.notEqual(options.method, 'GET');
       const body = JSON.parse(options.body);
       if (body.action === 'status') return Response.json({ state: 'not_found' });
-      assert.equal(body.storedCodeCredential, 'opaque-5');
+      assert.equal(body.storedCodeCredential, 'old-snapshot');
       return Response.json({ valid: true, receipt: 'opaque-receipt' });
     };
     await act(async () => {
@@ -279,16 +264,10 @@ test('renova credencial enquanto o modal fica aberto sem consultar no clique nor
         onConfirmed() {}
       }));
     });
-    assert.equal(credentialNumber, 1);
-    const interval = [...intervals.values()][0];
-    for (let i = 0; i < 3; i++) await act(async () => { interval(); });
-    assert.equal(credentialNumber, 4);
-    await act(async () => { listeners.get('visibilitychange')(); });
-    assert.equal(credentialNumber, 5);
-    const getsBeforeClick = calls.filter(call => call.options.method === 'GET').length;
+    assert.equal(calls.length, 0);
     const button = renderer.root.findAllByType('button').find(item => item.children.includes('Confirmar entrega sem código'));
     await act(async () => button.props.onClick());
-    assert.equal(calls.filter(call => call.options.method === 'GET').length, getsBeforeClick);
+    assert.equal(calls.filter(call => call.options.method === 'GET').length, 0);
     assert.match(JSON.stringify(renderer.toJSON()), /Entrega concluída com sucesso/);
     assert.equal(calls.filter(call => call.options.method !== 'GET' && JSON.parse(call.options.body).action === 'status').length, 0);
     supabase.auth.getSession = originalGetSession;
@@ -325,7 +304,7 @@ test('credencial expirada oferece atualização explícita sem reenviar automati
     globalThis.fetch = async (_url, options) => {
       if (options.method === 'GET') {
         metadataRequests++;
-        if (metadataRequests <= 2) throw new Error('offline');
+        if (metadataRequests === 1) throw new Error('offline');
         return Response.json({ hasStoredCode: true, storedCodeCredential: 'fresh-opaque' });
       }
       const body = JSON.parse(options.body);
@@ -344,8 +323,10 @@ test('credencial expirada oferece atualização explícita sem reenviar automati
         hasStoredCode: true, storedCodeCredential: 'expired-opaque', onClose() {}, onConfirmed() {}
       }));
     });
+    assert.equal(metadataRequests, 0);
     const button = label => renderer.root.findAllByType('button').find(item => item.children.includes(label));
     await act(async () => button('Confirmar entrega sem código').props.onClick());
+    assert.equal(metadataRequests, 0);
     assert.ok(button('Atualizar código salvo'));
     assert.equal(button('Confirmar entrega sem código').props.disabled, true);
     await act(async () => button('Atualizar código salvo').props.onClick());
@@ -353,6 +334,7 @@ test('credencial expirada oferece atualização explícita sem reenviar automati
     assert.match(JSON.stringify(renderer.toJSON()), /Não foi possível atualizar o código salvo/);
     assert.ok(renderer.root.findByType('input'));
     await act(async () => button('Atualizar código salvo').props.onClick());
+    assert.equal(metadataRequests, 2);
     assert.equal(verificationRequests, 1);
     assert.equal(button('Atualizar código salvo'), undefined);
     await act(async () => button('Confirmar entrega sem código').props.onClick());
