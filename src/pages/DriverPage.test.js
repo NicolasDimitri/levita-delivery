@@ -30,6 +30,7 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
     let rows = [order];
     let pendingOrderQuery;
     let holdNext = false;
+    const metricsRequests = [];
     const intervals = new Map();
     let nextInterval = 0;
     globalThis.window = {
@@ -37,7 +38,17 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       setInterval(callback) { intervals.set(++nextInterval, callback); return nextInterval; },
       clearInterval(id) { intervals.delete(id); }
     };
-    globalThis.fetch = async () => Response.json({ pending: [], metrics: [] });
+    globalThis.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      if (body.action === 'get_store_metrics') {
+        metricsRequests.push(body);
+        return Response.json({
+          metrics: [{ orderId: 'order-1', distanceKm: 4.3, durationMinutes: 15 }],
+          storedCodes: []
+        });
+      }
+      return Response.json({ pending: [], metrics: [] });
+    };
     supabase.auth.getSession = async () => ({ data: { session } });
     supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });
     supabase.from = table => {
@@ -79,6 +90,11 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       await act(async () => statusCallback('SUBSCRIBED'));
       const output = () => JSON.stringify(renderer.toJSON());
       assert.match(output(), /Cliente Teste/);
+      assert.ok(metricsRequests.some(request =>
+        request.orderIds.includes('order-1')
+      ), 'métricas devem ser lidas para pedido próprio ainda em preparo');
+      assert.match(output(), /4,3 km/);
+      assert.match(output(), /15 min/);
       const notification = listeners.find(item => item.filter.table === 'driver_order_notifications');
       assert.equal(notification.filter.filter, 'driver_id=eq.driver-1');
 

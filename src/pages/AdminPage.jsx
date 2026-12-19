@@ -8,6 +8,10 @@ import { fmtBRL } from '../lib/constants';
 import { ordersForActiveColumn } from '../lib/activeOrders';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { getOrderDestinationCoordinates } from '../../lib/deliveryAddress.js';
+import {
+  getStoreRouteMetricsGraceDeadline,
+  isStoreRouteMetricsPending
+} from '../../lib/storeRouteMetricsGrace.js';
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
@@ -70,6 +74,7 @@ export default function AdminPage() {
   const [ordersError, setOrdersError] = useState('');
   const [routeMetricsBackfillBusy, setRouteMetricsBackfillBusy] = useState(false);
   const [routeMetricsBackfillMessage, setRouteMetricsBackfillMessage] = useState('');
+  const [routeMetricsGraceTime, setRouteMetricsGraceTime] = useState(Date.now());
   const [finalOrdersError, setFinalOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
@@ -154,7 +159,8 @@ export default function AdminPage() {
 
   async function backfillMissingRouteMetrics() {
     const missing = orders.filter(order =>
-      routeMetricsKey(order) && storeRouteMetrics[order.id]?.key === routeMetricsKey(order) &&
+      routeMetricsKey(order) && !isStoreRouteMetricsPending(order) &&
+      storeRouteMetrics[order.id]?.key === routeMetricsKey(order) &&
       !storeRouteMetrics[order.id]?.metrics && order.status !== 'cancelado'
     );
     if (!missing.length) return;
@@ -282,22 +288,40 @@ export default function AdminPage() {
   }, [loadTodaySummary]);
   useEffect(() => { if (tab === 'finalizados') loadFinalOrders(); }, [tab, loadFinalOrders]);
   useEffect(() => { loadDriverBalances(); }, [loadDriverBalances]);
+  useEffect(() => {
+    const deadline = orders
+      .map(getStoreRouteMetricsGraceDeadline)
+      .filter(time => time !== null && time > routeMetricsGraceTime)
+      .sort((a, b) => a - b)[0];
+    if (deadline === undefined) return undefined;
+    const timeoutId = window.setTimeout(
+      () => setRouteMetricsGraceTime(Date.now()),
+      deadline - routeMetricsGraceTime
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [orders, routeMetricsGraceTime]);
 
   const hasPendingDispatch = orders.some(order =>
     order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
   );
   const missingRouteMetrics = orders.filter(order =>
-    routeMetricsKey(order) && (
+    routeMetricsKey(order) && !isStoreRouteMetricsPending(order, routeMetricsGraceTime) && (
       storeRouteMetrics[order.id]?.key !== routeMetricsKey(order) ||
       !storeRouteMetrics[order.id]?.metrics
     )
   );
+  const hasPendingInitialRouteMetrics = orders.some(order =>
+    routeMetricsKey(order) && isStoreRouteMetricsPending(order, routeMetricsGraceTime) &&
+    (storeRouteMetrics[order.id]?.key !== routeMetricsKey(order) ||
+      !storeRouteMetrics[order.id]?.metrics)
+  );
 
   useEffect(() => {
-    if (tab !== 'ativos' || (realtimeConnected && !hasPendingDispatch)) return undefined;
+    if (tab !== 'ativos' ||
+        (realtimeConnected && !hasPendingDispatch && !hasPendingInitialRouteMetrics)) return undefined;
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
-  }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
+  }, [tab, loadOrders, realtimeConnected, hasPendingDispatch, hasPendingInitialRouteMetrics]);
 
   useEffect(() => {
     if (tab !== 'finalizados' || realtimeConnected) return undefined;
