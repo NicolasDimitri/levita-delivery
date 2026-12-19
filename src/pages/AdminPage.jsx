@@ -43,6 +43,7 @@ export default function AdminPage() {
   const [todaySummary, setTodaySummary] = useState(null);
   const [summaryError, setSummaryError] = useState('');
   const [finalOrders, setFinalOrders] = useState([]);
+  const [finalStoreRouteMetrics, setFinalStoreRouteMetrics] = useState({});
   const [drivers, setDrivers] = useState([]);
   const [driversLoaded, setDriversLoaded] = useState(false);
   const [driversError, setDriversError] = useState('');
@@ -69,22 +70,23 @@ export default function AdminPage() {
   const balanceRequest = useRef(0);
   const summaryRequest = useRef(0);
   const routeMetricsRequest = useRef(0);
+  const finalRouteMetricsRequest = useRef(0);
   const ordersRequest = useRef(0);
   const finalOrdersRequest = useRef(0);
 
-  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
+  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure, setMetrics, requestRef) => {
+    const requestId = ++requestRef.current;
     const ids = [...new Set((ordersToMeasure || []).map(order => order.id).filter(Boolean))];
     if (ids.length === 0) {
-      setStoreRouteMetrics({});
+      setMetrics({});
       return;
     }
-    const requestId = ++routeMetricsRequest.current;
     try {
       const response = await call('/api/driver/request-withdrawal', {
         body: { action: 'get_store_metrics', orderIds: ids }
       });
-      if (requestId !== routeMetricsRequest.current) return;
-      setStoreRouteMetrics(Object.fromEntries(
+      if (requestId !== requestRef.current) return;
+      setMetrics(Object.fromEntries(
         (response.metrics || []).map(metric => {
           const order = ordersToMeasure.find(item => item.id === metric.orderId);
           return [metric.orderId, {
@@ -94,7 +96,7 @@ export default function AdminPage() {
         })
       ));
     } catch (error) {
-      if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
+      if (requestId === requestRef.current) setMetrics({});
       console.error('Não foi possível carregar as métricas de rota dos pedidos', error);
     }
   }, [call]);
@@ -112,7 +114,7 @@ export default function AdminPage() {
     } else {
       setOrdersError('');
       setOrders(data || []);
-      loadStoreRouteMetrics(data || []);
+      loadStoreRouteMetrics(data || [], setStoreRouteMetrics, routeMetricsRequest);
     }
     setLoading(false);
   }, [loadStoreRouteMetrics]);
@@ -131,7 +133,8 @@ export default function AdminPage() {
     }
     setFinalOrdersError('');
     setFinalOrders(data || []);
-  }, []);
+    loadStoreRouteMetrics(data || [], setFinalStoreRouteMetrics, finalRouteMetricsRequest);
+  }, [loadStoreRouteMetrics]);
 
   const loadTodaySummary = useCallback(async () => {
     const requestId = ++summaryRequest.current;
@@ -467,7 +470,10 @@ export default function AdminPage() {
           {finalOrders.length === 0
             ? <EmptyState message="Nenhum pedido finalizado ainda." />
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {finalOrders.map(o => <OrderCard key={o.id} order={o} drivers={drivers} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />)}
+                {finalOrders.map(o => {
+                  const metrics = getMatchingRouteMetrics(o, finalStoreRouteMetrics[o.id]);
+                  return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
+                })}
               </div>}
           </>
         )}
