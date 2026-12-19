@@ -596,7 +596,9 @@ export default function AdminPage() {
       {(() => {
         const detailOrder = openOrderId && (orders.find(o => o.id === openOrderId) || finalOrders.find(o => o.id === openOrderId));
         if (!detailOrder) return null;
-        return <OrderDetails order={detailOrder} drivers={drivers} onClose={() => setOpenOrderId(null)}
+        return <OrderDetails order={detailOrder} drivers={drivers}
+          metrics={getMatchingRouteMetrics(detailOrder, storeRouteMetrics[detailOrder.id])}
+          onClose={() => setOpenOrderId(null)}
           onChanged={detailOrder.status === 'entregue' || detailOrder.status === 'cancelado' ? loadFinalOrders : loadOrders} />;
       })()}
     </div>

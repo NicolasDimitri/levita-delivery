@@ -13,6 +13,7 @@ import DriverOption from './DriverOption';
 import { useNow } from '../lib/useNow';
 import { ACTIVE_STATUSES, BADGE_TONES, getTimeBadge, paymentInfo } from '../lib/orderView';
 import { getOrderHistory } from '../lib/orderHistory';
+import { hasCompleteRouteMetrics } from '../../lib/routeMetrics.js';
 
 const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
@@ -36,7 +37,7 @@ function Section({ title, children, className = '' }) {
 
 const linkClass = 'text-sm font-medium text-[#1D4ED8] hover:underline';
 
-export default function OrderDetails({ order, drivers = [], onChanged, onClose }) {
+export default function OrderDetails({ order, drivers = [], metrics, onChanged, onClose }) {
   const { call } = useApi();
   const panelRef = useRef(null);
   const dragStart = useRef(null);
@@ -193,6 +194,15 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
       body: { action: 'calculate_store_metrics', orderIds: [order.id] }
     });
     setShowCoordinates(false);
+  });
+
+  const backfillRouteMetrics = () => run('metrics', async () => {
+    const result = await call('/api/driver/request-withdrawal', {
+      body: { action: 'calculate_store_metrics', orderIds: [order.id] }
+    });
+    if (!result.metrics?.some(metric => metric.orderId === order.id)) {
+      throw new Error('O cálculo inicial ainda pode estar em andamento. Tente novamente em instantes.');
+    }
   });
 
   const saveMapLocation = () => run('coordinates', async () => {
@@ -415,6 +425,12 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                       {showCoordinates ? 'Fechar localização' : 'Alterar localização'}
                     </button>
                   </div>
+                )}
+                {active && coordinates && !hasCompleteRouteMetrics(metrics) && (
+                  <Button variant="secondary" size="sm" onClick={backfillRouteMetrics}
+                    disabled={loading('metrics')} className="mt-2">
+                    {loading('metrics') ? 'Calculando métricas...' : 'Calcular métricas ausentes'}
+                  </Button>
                 )}
                 {canEditAddress && showAddress && (
                   <div className="mt-3 space-y-2 rounded-xl border border-gray-200 p-3">
