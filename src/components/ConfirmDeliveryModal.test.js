@@ -34,7 +34,7 @@ test('sucesso permite fechar e incerteza não consulta nem oferece retentativa',
   }
 });
 
-test('exibe sucesso ao confirmar no iFood e agenda finalização sem depender do modal aberto', async () => {
+test('exibe sucesso ao confirmar no iFood sem depender de uma segunda requisição do modal', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -97,9 +97,8 @@ test('exibe sucesso ao confirmar no iFood e agenda finalização sem depender do
     await act(async () => secondFrame());
     assert.equal(frames.size, 0);
     assert.equal(confirmed, 1);
-    assert.equal(calls.filter(call => call.action === 'finalize').length, 1);
+    assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
     assert.equal(calls.filter(call => !call.action).length, 1);
-    assert.ok(calls.filter(call => call.action === 'finalize').every(call => call.receipt === 'opaque-receipt'));
     assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /ORS|Tentar novamente|Retomar finalização/);
     supabase.auth.getSession = originalGetSession;
   } finally {
@@ -115,7 +114,7 @@ test('exibe sucesso ao confirmar no iFood e agenda finalização sem depender do
   }
 });
 
-test('progresso antigo pendente mostra sucesso e segue sem reenviar código ao iFood', async () => {
+test('progresso antigo pendente mostra sucesso sem reenviar código nem pedir finalização ao cliente', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -162,8 +161,7 @@ test('progresso antigo pendente mostra sucesso e segue sem reenviar código ao i
     const [secondId, secondFrame] = frames.entries().next().value;
     frames.delete(secondId);
     await act(async () => secondFrame());
-    assert.equal(calls.filter(call => call.action === 'finalize').length, 1);
-    assert.equal(calls.find(call => call.action === 'finalize').receipt, null);
+    assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
     assert.match(JSON.stringify(renderer.toJSON()), /Entrega concluída com sucesso/);
     assert.equal(button('Tentar novamente'), undefined);
     supabase.auth.getSession = originalGetSession;
@@ -224,7 +222,7 @@ test('resultado incerto não consulta status nem reenvia o código', async () =>
   }
 });
 
-test('renova credencial enquanto o modal fica aberto sem consultar no clique normal', async () => {
+test('usa a credencial do cartão sem consultar o banco ao abrir ou confirmar', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -239,35 +237,20 @@ test('renova credencial enquanto o modal fica aberto sem consultar no clique nor
     const { supabase } = await server.ssrLoadModule('/src/supabaseClient.js');
     const originalGetSession = supabase.auth.getSession;
     supabase.auth.getSession = async () => ({ data: { session: { access_token: 'test-token' } } });
-    const intervals = new Map();
-    const listeners = new Map();
-    let id = 0;
     globalThis.window = {
-      setInterval: (callback, delay) => {
-        assert.equal(delay, 5 * 60 * 1000);
-        intervals.set(++id, callback);
-        return id;
-      },
-      clearInterval: timer => intervals.delete(timer),
-      requestAnimationFrame: () => ++id,
-      setTimeout: () => ++id,
+      requestAnimationFrame: () => 1,
+      setTimeout: () => 1,
       clearTimeout() {}
     };
     globalThis.document = {
-      visibilityState: 'visible',
-      addEventListener: (event, callback) => listeners.set(event, callback),
-      removeEventListener: event => listeners.delete(event)
+      visibilityState: 'visible'
     };
     const calls = [];
-    let credentialNumber = 0;
     globalThis.fetch = async (url, options) => {
       calls.push({ url, options });
-      if (options.method === 'GET') {
-        return Response.json({ hasStoredCode: true, storedCodeCredential: `opaque-${++credentialNumber}` });
-      }
+      assert.notEqual(options.method, 'GET');
       const body = JSON.parse(options.body);
-      if (body.action === 'status') return Response.json({ state: 'not_found' });
-      assert.equal(body.storedCodeCredential, 'opaque-5');
+      assert.equal(body.storedCodeCredential, 'old-snapshot');
       return Response.json({ valid: true, receipt: 'opaque-receipt' });
     };
     await act(async () => {
@@ -279,16 +262,9 @@ test('renova credencial enquanto o modal fica aberto sem consultar no clique nor
         onConfirmed() {}
       }));
     });
-    assert.equal(credentialNumber, 1);
-    const interval = [...intervals.values()][0];
-    for (let i = 0; i < 3; i++) await act(async () => { interval(); });
-    assert.equal(credentialNumber, 4);
-    await act(async () => { listeners.get('visibilitychange')(); });
-    assert.equal(credentialNumber, 5);
-    const getsBeforeClick = calls.filter(call => call.options.method === 'GET').length;
     const button = renderer.root.findAllByType('button').find(item => item.children.includes('Confirmar entrega sem código'));
     await act(async () => button.props.onClick());
-    assert.equal(calls.filter(call => call.options.method === 'GET').length, getsBeforeClick);
+    assert.equal(calls.filter(call => call.options.method === 'GET').length, 0);
     assert.match(JSON.stringify(renderer.toJSON()), /Entrega concluída com sucesso/);
     assert.equal(calls.filter(call => call.options.method !== 'GET' && JSON.parse(call.options.body).action === 'status').length, 0);
     supabase.auth.getSession = originalGetSession;
@@ -325,7 +301,7 @@ test('credencial expirada oferece atualização explícita sem reenviar automati
     globalThis.fetch = async (_url, options) => {
       if (options.method === 'GET') {
         metadataRequests++;
-        if (metadataRequests <= 2) throw new Error('offline');
+        if (metadataRequests === 1) throw new Error('offline');
         return Response.json({ hasStoredCode: true, storedCodeCredential: 'fresh-opaque' });
       }
       const body = JSON.parse(options.body);

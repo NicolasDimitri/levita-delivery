@@ -45,7 +45,7 @@ test('indicadores de rota são alinhados e mantêm os títulos nos próprios bad
     const html = render({ order, horizontal: true, metrics: { distanceKm: 3.2, durationMinutes: 65 } });
     assert.match(html, /^<div class="flex gap-2 flex-row flex-wrap items-center">/);
     assert.match(html, /Oeste/);
-    assert.match(html, /<span title="Distância e tempo da mesma rota estimada desde a loja ou a última entrega concluída\." class="inline-flex[^"]*">3,2 km<\/span>/);
+    assert.match(html, /<span title="Distância Matrix padrão; o tempo usa a rota mais curta desde a loja ou a última entrega concluída\." class="inline-flex[^"]*">3,2 km<\/span>/);
     assert.match(html, /<span title="Tempo estimado da rota mais curta desde a loja ou da última entrega concluída\." class="inline-flex[^"]*">1 h 5 min<\/span>/);
     const partial = render({ order, horizontal: true, metrics: { distanceKm: 4.4 } });
     assert.doesNotMatch(partial, /4,4 km| min<\/span>/);

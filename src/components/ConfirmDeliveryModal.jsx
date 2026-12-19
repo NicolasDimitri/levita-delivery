@@ -59,19 +59,14 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   const [refreshingCredential, setRefreshingCredential] = useState(false);
   const [credentialMessage, setCredentialMessage] = useState('');
   const notifiedRef = useRef(false);
-  const completionRef = useRef(null);
   const credentialRef = useRef(storedCodeCredential || null);
   const refreshRequestRef = useRef(0);
 
-  function finish({ finalize = false, receipt = null } = {}) {
-    completionRef.current = { finalize, receipt };
-    setPhase('complete');
-  }
+  function finish() { setPhase('complete'); }
 
   useEffect(() => {
     if (phase !== 'complete' || notifiedRef.current) return;
     notifiedRef.current = true;
-    const { finalize, receipt } = completionRef.current;
     // Aguarda uma pintura do sucesso; fechar o modal não cancela os quadros.
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
@@ -80,13 +75,6 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
         } catch (callbackError) {
           console.error('Não foi possível atualizar a tela após confirmar a entrega', callbackError);
         }
-        if (!finalize) return;
-        callApi('/api/ifood/verify-delivery', {
-          method: 'POST',
-          body: JSON.stringify({ orderId: order.id, action: 'finalize', receipt })
-        }).catch(finalizeError => {
-          console.error('Não foi possível concluir o processamento após a confirmação do iFood', finalizeError);
-        });
       });
     });
   }, [phase, onConfirmed, order.id]);
@@ -114,19 +102,10 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   }
 
   useEffect(() => {
-    if (!hasStoredCode || phase !== 'entry') return undefined;
-    refreshSavedCode();
-    const intervalId = window.setInterval(() => refreshSavedCode(), 5 * 60 * 1000);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refreshSavedCode();
-    };
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      refreshRequestRef.current++;
-      window.clearInterval(intervalId);
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [hasStoredCode, phase, order.id]);
+    credentialRef.current = storedCodeCredential || null;
+    setSavedCredential(storedCodeCredential || null);
+    setNeedsCredentialRefresh(false);
+  }, [storedCodeCredential]);
 
   const SpeechRecognitionApi =
     typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -233,7 +212,7 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
       }
 
       setLoading(false);
-      finish({ finalize: result.state !== 'complete', receipt: result.receipt || null });
+      finish();
     } catch (err) {
       if (useStoredCode && err.errorCode === 'STORED_CODE_CREDENTIAL_INVALID') {
         const refreshed = credentialRef.current && credentialRef.current !== credentialUsed;

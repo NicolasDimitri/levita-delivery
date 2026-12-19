@@ -13,6 +13,18 @@ export function createVerifyDeliveryHandler({
   recordEarnings,
   scheduleBackground
 }) {
+  function scheduleFinalization({ order, requesterId, isAdmin, receiptToken }) {
+    const background = new Promise(resolve => setTimeout(resolve, 0))
+      .then(() => finalizeDelivery({ db, order, requesterId, isAdmin, receiptToken, recordEarnings }))
+      .catch(error => {
+        console.error('=== [VERIFY-DELIVERY] falha na tarefa de finalização ===', {
+          orderId: order.id,
+          code: error.code || null
+        });
+      });
+    scheduleBackground(background);
+  }
+
   return async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
     const jwt = (req.headers.authorization || '').replace('Bearer ', '');
@@ -81,6 +93,17 @@ export function createVerifyDeliveryHandler({
     }
 
     if (progressRelation) {
+      if (progressRelation.state !== 'complete') {
+        try {
+          scheduleFinalization({ order, requesterId, isAdmin, receiptToken: null });
+        } catch (error) {
+          console.error('=== [VERIFY-DELIVERY] falha ao agendar finalização pendente ===', {
+            orderId,
+            code: error.code || null
+          });
+          return res.status(503).json({ error: 'A confirmação foi recebida, mas o processamento não pôde ser agendado. Contate o suporte.', uncertain: true });
+        }
+      }
       return res.status(200).json({ valid: true, state: progressRelation.state });
     }
     if (order.status !== 'em_rota') {
@@ -143,6 +166,16 @@ export function createVerifyDeliveryHandler({
     } catch (error) {
       console.error('=== [VERIFY-DELIVERY] falha ao gerar comprovante após confirmação ===', { orderId });
       return res.status(503).json({ error: 'iFood confirmou o código, mas não foi possível registrar a confirmação. Contate o suporte.', uncertain: true });
+    }
+
+    try {
+      scheduleFinalization({ order, requesterId, isAdmin, receiptToken });
+    } catch (error) {
+      console.error('=== [VERIFY-DELIVERY] falha ao agendar finalização ===', { orderId, code: error.code || null });
+      return res.status(503).json({
+        error: 'iFood confirmou o código, mas o processamento não pôde ser agendado. Contate o suporte.',
+        uncertain: true
+      });
     }
 
     res.status(200).json({ valid: true, state: 'running', receipt: receiptToken });

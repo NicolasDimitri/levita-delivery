@@ -26,7 +26,7 @@ export default function DirectionBadge({ order, metrics, horizontal = false }) {
       : distanceKm <= 4
         ? 'yellow'
         : 'red';
-  const distanceTitle = 'Distância e tempo da mesma rota estimada desde a loja ou a última entrega concluída.';
+  const distanceTitle = 'Distância Matrix padrão; o tempo usa a rota mais curta desde a loja ou a última entrega concluída.';
 
   return (
     <div className={`flex gap-2 ${horizontal ? 'flex-row flex-wrap items-center' : 'flex-col items-start'}`}>
