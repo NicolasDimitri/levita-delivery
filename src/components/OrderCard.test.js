@@ -43,7 +43,7 @@ test('flags horizontais compartilham alinhamento e tooltip sem alterar o layout 
     const props = { order: base, metrics: { distanceKm: 4.3, durationMinutes: 15 } };
     const horizontal = renderToStaticMarkup(React.createElement(DirectionBadge, { ...props, horizontal: true }));
     assert.match(horizontal, /^<div class="flex gap-2 flex-row flex-wrap items-center">/);
-    assert.match(horizontal, /<\/span><span title="Distância e tempo estimados para a mesma rota\." class="inline-flex[^"]*">4,3 km<\/span><span class="inline-flex[^"]*">15 min<\/span><\/div>$/);
+    assert.match(horizontal, /<\/span><span title="Distância aproximada padrão; o tempo estimado usa a rota mais curta\." class="inline-flex[^"]*">4,3 km<\/span><span class="inline-flex[^"]*">15 min<\/span><\/div>$/);
     const vertical = renderToStaticMarkup(React.createElement(DirectionBadge, props));
     assert.match(vertical, /^<div class="flex gap-2 flex-col items-start">/);
   });
@@ -62,10 +62,10 @@ test('oculta as badges até a distância e a duração chegarem juntas', async (
     act(() => { renderer.update(render({ distanceKm: 4.4 })); });
     assert.doesNotMatch(output(), /4,4 km|Calculando|indisponível/);
 
-    act(() => { renderer.update(render({ distanceKm: 5.6, durationMinutes: 11 })); });
-    assert.match(output(), /5,6 km/);
+    act(() => { renderer.update(render({ distanceKm: 5.7, shortestDistanceKm: 5.6, durationMinutes: 11 })); });
+    assert.match(output(), /5,7 km/);
     assert.match(output(), /11 min/);
-    assert.doesNotMatch(output(), /4,4 km|Tempo indisponível/);
+    assert.doesNotMatch(output(), /4,4 km|5,6 km|Tempo indisponível/);
     act(() => renderer.unmount());
   });
 });
@@ -249,17 +249,23 @@ test('cards do entregador abrem detalhes carregados, mantêm ações e devolvem 
     };
     let renderer;
     let confirmed = 0;
+    let confirmationArguments;
     let accepted = 0;
     const findButton = label => renderer.root.findAllByType('button')
       .find(button => button.props['aria-label'] === label || button.children.includes(label));
     try {
       await act(async () => {
         renderer = TestRenderer.create(React.createElement(DeliveryCard, {
-          order, navigationApp: 'waze', onConfirmDelivery() { confirmed++; }
+          order,
+          navigationApp: 'waze',
+          hasStoredCode: true,
+          storedCodeCredential: 'opaque-snapshot',
+          onConfirmDelivery(...args) { confirmed++; confirmationArguments = args; }
         }), { createNodeMock });
       });
       const beforeOpen = apiCalls;
       assert.ok(findButton('Confirmar entrega'));
+      assert.match(JSON.stringify(renderer.toJSON()), /Código salvo/);
       assert.ok(renderer.root.findAllByType('a').some(link => link.children.includes('Iniciar rota')));
       assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Ver mais detalhes/);
       await act(async () => findButton('Abrir detalhes do pedido #4640').props.onClick());
@@ -283,6 +289,7 @@ test('cards do entregador abrem detalhes carregados, mantêm ações e devolvem 
       assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
       await act(async () => findButton('Confirmar entrega').props.onClick());
       assert.equal(confirmed, 1);
+      assert.deepEqual(confirmationArguments, [order, true, 'opaque-snapshot']);
       assert.equal(renderer.root.findAllByProps({ role: 'dialog' }).length, 0);
       await act(async () => findButton('Abrir detalhes do pedido #4640').props.onClick());
       await act(async () => renderer.update(React.createElement(DeliveryCard, {

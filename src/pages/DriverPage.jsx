@@ -79,58 +79,60 @@ export default function DriverPage() {
   const availableOrdersRequest = useRef(0);
 
   const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
-    const orders = (ordersToMeasure || []).filter(order => order?.id).slice(0, 3);
+    const orders = (ordersToMeasure || []).filter(order => order?.id);
     if (!orders.length) return;
     const requestId = ++routeMetricsRequestId.current;
     orders.forEach(order => { routeMetricsRequests.current[order.id] = requestId; });
-    const measurableOrders = orders.filter(order => routeMetricsKey(order));
     setStoreRouteMetrics(previous => {
       const next = { ...previous };
       orders.forEach(order => {
         const key = routeMetricsKey(order);
         const existing = next[order.id];
-        if (key && existing?.key === key && existing.metrics) return;
+        if (key && existing?.key === key && (existing.metrics || existing.hasStoredCode)) return;
         next[order.id] = { key };
       });
       return next;
     });
-    if (!measurableOrders.length) return;
-    try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: measurableOrders.map(order => order.id) }
-      });
-      setStoreRouteMetrics(previous => {
-        const next = { ...previous };
+    for (let start = 0; start < orders.length; start += 3) {
+      const batch = orders.slice(start, start + 3);
+      try {
+        const response = await call('/api/driver/request-withdrawal', {
+          body: { action: 'get_store_metrics', orderIds: batch.map(order => order.id) }
+        });
         const metricsById = new Map((response.metrics || []).map(metric => [metric.orderId, metric]));
-        measurableOrders.forEach(order => {
-          if (routeMetricsRequests.current[order.id] === requestId) {
+        const codesById = new Map((response.storedCodes || []).map(code => [code.orderId, code]));
+        setStoreRouteMetrics(previous => {
+          const next = { ...previous };
+          batch.forEach(order => {
+            if (routeMetricsRequests.current[order.id] !== requestId) return;
+            const key = routeMetricsKey(order);
+            const existing = next[order.id];
             const metric = metricsById.get(order.id);
-            const key = routeMetricsKey(order);
-            const existing = next[order.id];
-            next[order.id] = metric
-              ? { key, metrics: metric }
-              : existing?.key === key && existing.metrics
-                ? existing
-                : { key };
-          }
+            const storedCode = codesById.get(order.id);
+            next[order.id] = {
+              key,
+              metrics: metric || (existing?.key === key ? existing.metrics : undefined),
+              hasStoredCode: storedCode?.hasStoredCode ?? existing?.hasStoredCode ?? false,
+              storedCodeCredential: storedCode?.storedCodeCredential ??
+                (existing?.key === key ? existing.storedCodeCredential : null)
+            };
+          });
+          return next;
         });
-        return next;
-      });
-    } catch (error) {
-      setStoreRouteMetrics(previous => {
-        const next = { ...previous };
-        measurableOrders.forEach(order => {
-          if (routeMetricsRequests.current[order.id] === requestId) {
-            const key = routeMetricsKey(order);
-            const existing = next[order.id];
-            next[order.id] = existing?.key === key && existing.metrics
-              ? existing
-              : { key };
-          }
+      } catch (error) {
+        setStoreRouteMetrics(previous => {
+          const next = { ...previous };
+          batch.forEach(order => {
+            if (routeMetricsRequests.current[order.id] === requestId) {
+              const key = routeMetricsKey(order);
+              const existing = next[order.id];
+              if (!existing || existing.key !== key) next[order.id] = { key };
+            }
+          });
+          return next;
         });
-        return next;
-      });
-      console.error('Não foi possível carregar métricas de rota dos pedidos', error);
+        console.error('Não foi possível carregar métricas de rota dos pedidos', error);
+      }
     }
   }, [call]);
 
@@ -150,8 +152,9 @@ export default function DriverPage() {
       return;
     }
     setOrdersError('');
+    await loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota'));
+    if (requestId !== ordersRequest.current) return;
     setOrders(data || []);
-    loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota'));
     setLoading(false);
   }, [session, loadStoreRouteMetrics]);
 
@@ -173,8 +176,9 @@ export default function DriverPage() {
       ...order,
       ...(coordinatesById.get(order.id) || {})
     }));
+    await loadStoreRouteMetrics(loadedOrders);
+    if (requestId !== availableOrdersRequest.current) return;
     setAvailableOrders(loadedOrders);
-    loadStoreRouteMetrics(loadedOrders);
   }, [loadStoreRouteMetrics]);
 
   const loadFinishedOrders = useCallback(async () => {
@@ -545,6 +549,10 @@ export default function DriverPage() {
                   navigationApp={navigationApp}
                   metrics={storeRouteMetrics[o.id]?.key === routeOrderKey(o)
                     ? storeRouteMetrics[o.id]?.metrics : undefined}
+                  hasStoredCode={storeRouteMetrics[o.id]?.key === routeOrderKey(o)
+                    ? storeRouteMetrics[o.id]?.hasStoredCode : false}
+                  storedCodeCredential={storeRouteMetrics[o.id]?.key === routeOrderKey(o)
+                    ? storeRouteMetrics[o.id]?.storedCodeCredential : null}
                   onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}

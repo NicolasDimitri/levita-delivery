@@ -1,51 +1,19 @@
 // src/components/DeliveryCard.jsx
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import PaymentBadge from './PaymentBadge';
 import CountdownTimer from './CountdownTimer';
 import { buildWazeDestinationUrl, getGoogleMapsDestination, getOrderCopyAddress } from '../../lib/deliveryAddress';
-import { useApi } from '../lib/useApi';
 import CallCustomer from './CallCustomer';
 import DirectionBadge from './DirectionBadge';
 import DriverOrderDetails from './DriverOrderDetails';
 
-export default function DeliveryCard({ order, navigationApp, onConfirmDelivery, metrics }) {
+export default function DeliveryCard({
+  order, navigationApp, onConfirmDelivery, metrics,
+  hasStoredCode = false, storedCodeCredential = null
+}) {
   const [copied, setCopied] = useState(false);
-  const [hasStoredCode, setHasStoredCode] = useState(false);
-  const [storedCodeCredential, setStoredCodeCredential] = useState(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const openerRef = useRef(null);
-  const { call } = useApi();
-
-  useEffect(() => {
-    let active = true;
-    setHasStoredCode(false);
-    setStoredCodeCredential(null);
-    if (order.status !== 'em_rota') return () => { active = false; };
-
-    const refreshCredential = () => {
-      call(`/api/ifood/order-meta?orderId=${order.id}`, { method: 'GET' })
-        .then(({ hasStoredCode: storedCode, storedCodeCredential: credential }) => {
-          if (active) {
-            setHasStoredCode(Boolean(storedCode && credential));
-            setStoredCodeCredential(credential || null);
-          }
-        })
-        .catch((error) => {
-          if (active) {
-            setHasStoredCode(false);
-            setStoredCodeCredential(null);
-          }
-          console.error('Não foi possível verificar se o pedido tem código salvo', {
-            orderId: order.id,
-            error
-          });
-        });
-    };
-    refreshCredential();
-    const intervalId = window.setInterval(refreshCredential, 10 * 60 * 1000);
-
-    return () => { active = false; window.clearInterval(intervalId); };
-  }, [call, order.id, order.status]);
 
   const destination = getGoogleMapsDestination(order).destination;
   const copyAddress = getOrderCopyAddress(order);
