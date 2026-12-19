@@ -354,7 +354,7 @@ test('card compacto é clicável e mostra apenas o resumo', async () => {
     const ready = renderToStaticMarkup(React.createElement(OrderCard, { order: { ...base, status: 'pronto' }, drivers: [] }));
     assert.ok(!ready.includes('>Aceitar<') && !ready.includes('>Pronto<'));
     const withCoordinates = renderToStaticMarkup(React.createElement(OrderCard, {
-      order: { ...base, latitude: -7.20, longitude: -35.868339 }, drivers: [],
+      order: { ...base, status: 'entregue', latitude: -7.20, longitude: -35.868339 }, drivers: [],
       metrics: { distanceKm: 5.6, durationMinutes: 11 }
     }));
     assert.match(withCoordinates, /Norte/);
