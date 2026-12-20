@@ -3,6 +3,7 @@
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "crons": [
-    { "path": "/api/ifood/cleanup-webhook-events", "schedule": "0 6 * * *" }
+    { "path": "/api/ifood/cleanup-webhook-events", "schedule": "0 6 * * *" },
+    { "path": "/api/ifood/reconcile-route-metrics", "schedule": "*/10 * * * *" }
   ]
 }

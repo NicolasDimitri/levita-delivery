@@ -244,6 +244,16 @@ A Edge Function `ifood-webhook` reutiliza o processamento e a validação de ass
 
 Monitore os logs e o uso de Edge Functions no Supabase e os de CPU na Vercel. Pausar o projeto Supabase de desenvolvimento também interrompe o webhook.
 
+### Reconciliação automática de métricas
+
+`/api/ifood/reconcile-route-metrics` usa a agenda Vercel de `vercel.json` a cada 10 minutos, somente em produção. Exige `GET` e `Authorization: Bearer <CRON_SECRET>`; sem segredo configurado retorna 401. Configure `CRON_SECRET`, `ORS_API_KEY`, URL Supabase e a chave service-role no servidor Vercel do mesmo ambiente do webhook. Não coloque segredos no repositório. Essa frequência requer um plano Vercel que permita cron subdiário e duração de função de 120 segundos; não publicar essa agenda num plano incompatível. Alternativamente, um agendador externo pode chamar o mesmo endpoint autenticado, removendo a entrada de cron Vercel.
+
+A fila implícita é durável: pedidos no banco com métricas ausentes ou inválidas continuam elegíveis mesmo depois de reiniciar a função, sem depender de reentrega iFood. Cada execução lê no máximo os 200 pedidos mais recentes dos últimos 48 h (ativos ou entregues), excluindo os primeiros 60 s, e tenta no máximo três destinos com coordenadas válidas. O lote gira entre candidatos para não ficar preso a um destino com falha permanente. Usa o claim RPC já existente, relê o cache antes de ORS e confirma a gravação; métricas válidas não fazem chamadas. Falhas individuais são registradas e retornam 502, sem cancelar as outras tentativas; ficam elegíveis para a próxima agenda. Não há nova migration, nem fila em memória, nem ORS no refresh.
+
+A execução agendada é independente do webhook e não bloqueia ingestão ou gravação de itens. A entrada normal ainda faz Matrix padrão e Directions shortest; tentativas após falhas podem repetir chamadas. HTTP 500 do webhook permite nova submissão, mas não garante reentrega pelo iFood. O repasse pode fazer uma Directions adicional quando o cache está ausente, inválido ou desatualizado; erro de leitura do banco mantém o repasse pendente sem fallback ORS.
+
+Rollout: verificar as migrations existentes de métricas/claims, configurar os segredos, publicar Vercel e conferir agenda/logs/contadores `scanned`, `attempted`, `persisted`, `pending` e `failures`; publicar separadamente a Edge Function atualizada se ela recebe os pedidos. Nenhum deploy é feito apenas por mesclar o código da função Edge. A recuperação não é garantida se a agenda não executar, ORS/banco continuarem indisponíveis, faltarem coordenadas, o pedido passar de 48 h ou ficar fora dos 200 mais recentes. Volumes acima dessa janela exigem ampliar capacidade ou uma fila dedicada; pedidos antigos continuam com backfill administrativo explícito.
+
 Para limpar os registros do banco de desenvolvimento, execute `supabase/migration_dev_webhook_cleanup.sql` **somente no projeto de desenvolvimento**. Ela agenda no Supabase, diariamente às 06:00 UTC, a exclusão de eventos com mais de 48 horas e tentativas com mais de 30 dias. A limpeza de produção continua agendada na Vercel.
 
 ---
