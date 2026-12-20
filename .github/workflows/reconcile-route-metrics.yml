@@ -1,0 +1,37 @@
+name: Reconcile route metrics
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: reconcile-route-metrics
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call authenticated reconciliation endpoint
+        env:
+          RECONCILE_URL: ${{ secrets.ROUTE_METRICS_RECONCILE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$RECONCILE_URL" =~ ^https://[a-zA-Z0-9.-]+/api/ifood/reconcile-route-metrics$ ]] || [[ -z "$CRON_SECRET" ]]; then
+            echo "::error::Configure ROUTE_METRICS_RECONCILE_URL and CRON_SECRET repository secrets."
+            exit 1
+          fi
+          status=$(curl --proto '=https' --silent --show-error --fail \
+            --connect-timeout 10 --max-time 70 --max-redirs 0 \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            --output /dev/null --write-out '%{http_code}' "$RECONCILE_URL")
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Reconciliation endpoint did not return HTTP 200."
+            exit 1
+          fi
