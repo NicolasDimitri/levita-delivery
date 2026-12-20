@@ -9,6 +9,9 @@
 // conseguir disparar isso manualmente e tentar limpar o hist?rico de dedupe.
 
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
+import { handleStoreRouteMetricsReconciliation } from '../../lib/reconcileStoreRouteMetrics.js';
+
+export const maxDuration = 60;
 
 export default async function handler(req, res) {
   const cronSecret = process.env.CRON_SECRET;
@@ -16,6 +19,18 @@ export default async function handler(req, res) {
 
   if (!cronSecret || auth !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'N?o autorizado' });
+  }
+
+  const task = req.headers['x-maintenance-task'];
+  if (task === 'reconcile-route-metrics') {
+    return handleStoreRouteMetricsReconciliation(req, res, {
+      db: supabaseAdmin,
+      secret: cronSecret,
+      apiKey: process.env.ORS_API_KEY
+    });
+  }
+  if (task !== undefined) {
+    return res.status(400).json({ error: 'Acao desconhecida' });
   }
 
   const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();

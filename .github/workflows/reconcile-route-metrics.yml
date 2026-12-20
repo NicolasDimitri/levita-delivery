@@ -36,11 +36,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! "$RECONCILE_URL" =~ ^https://[a-zA-Z0-9.-]+/api/ifood/reconcile-route-metrics$ ]] || [[ -z "$CRON_SECRET" ]]; then
+          if [[ ! "$RECONCILE_URL" =~           ^https://[a-zA-Z0-9.-]+/api/ifood/cleanup-webhook-events$ ]] || [[ -z "$CRON_SECRET" ]]; then
             echo "::error::Configure the URL and cron secret for this matrix environment."
             exit 1
           fi
-          headers=(--header "Authorization: Bearer $CRON_SECRET")
+          headers=(--header "Authorization: Bearer $CRON_SECRET" --header "x-maintenance-task: reconcile-route-metrics")
           if [[ -n "$AUTOMATION_BYPASS_SECRET" ]]; then
             headers+=(--header "x-vercel-protection-bypass: $AUTOMATION_BYPASS_SECRET")
           fi
