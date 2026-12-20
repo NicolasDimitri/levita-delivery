@@ -176,6 +176,7 @@ export default function DriverPage() {
       ...order,
       ...(coordinatesById.get(order.id) || {})
     }));
+    await loadStoreRouteMetrics(loadedOrders);
     if (requestId !== availableOrdersRequest.current) return;
     setAvailableOrders(loadedOrders);
   }, [loadStoreRouteMetrics]);
@@ -312,7 +313,7 @@ export default function DriverPage() {
         !storeRouteMetrics[order.id]?.metrics)
     );
     if (tab !== 'ativas' || missingMetrics.length === 0) return undefined;
-    const intervalId = window.setInterval(() => loadStoreRouteMetrics(missingMetrics), 10000);
+    const intervalId = window.setInterval(() => loadStoreRouteMetrics(missingMetrics), 30000);
     return () => window.clearInterval(intervalId);
   }, [tab, orders, storeRouteMetrics, loadStoreRouteMetrics]);
 
@@ -481,6 +482,8 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
+                    metrics={storeRouteMetrics[order.id]?.key === routeMetricsKey(order)
+                      ? storeRouteMetrics[order.id]?.metrics : undefined}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}

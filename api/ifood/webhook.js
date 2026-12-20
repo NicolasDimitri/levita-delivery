@@ -358,7 +358,13 @@ async function handlePlaced(event) {
     .single();
 
   if (error) {
-    if (error.code === '23505') return;
+    if (error.code === '23505') {
+      console.warn('=== [WEBHOOK] inserção concorrente do pedido; mantendo evento para retry ===', {
+        eventId: event.id,
+        orderId: order.id
+      });
+      throw error;
+    }
     console.error('=== [WEBHOOK] FALHA AO INSERIR PEDIDO NO SUPABASE ===', {
       eventId: event.id,
       orderId: order.id,
@@ -369,8 +375,6 @@ async function handlePlaced(event) {
     });
     throw error;
   }
-
-  await cacheOrderRouteMetrics(insertedOrder);
 
   let savedSubtotal = insertedOrder.subtotal;
   if (savedSubtotal == null) {
@@ -457,6 +461,8 @@ async function handlePlaced(event) {
       }
     }
   }
+
+  await cacheOrderRouteMetrics(insertedOrder);
 }
 
 async function handleConcluded(event) {

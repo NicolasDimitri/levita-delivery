@@ -310,6 +310,9 @@ export default function AdminPage() {
       !storeRouteMetrics[order.id]?.metrics
     )
   );
+  const missingRouteMetricsSignature = missingRouteMetrics
+    .map(order => `${order.id}:${routeMetricsKey(order)}`)
+    .join('|');
   const hasPendingInitialRouteMetrics = orders.some(order =>
     routeMetricsKey(order) && isStoreRouteMetricsPending(order, routeMetricsGraceTime) &&
     (storeRouteMetrics[order.id]?.key !== routeMetricsKey(order) ||
@@ -322,6 +325,15 @@ export default function AdminPage() {
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadOrders, realtimeConnected, hasPendingDispatch, hasPendingInitialRouteMetrics]);
+
+  useEffect(() => {
+    if (tab !== 'ativos' || !missingRouteMetricsSignature) return undefined;
+    const intervalId = window.setInterval(
+      () => loadStoreRouteMetrics(missingRouteMetrics),
+      30000
+    );
+    return () => window.clearInterval(intervalId);
+  }, [tab, missingRouteMetricsSignature, loadStoreRouteMetrics]);
 
   useEffect(() => {
     if (tab !== 'finalizados' || realtimeConnected) return undefined;
