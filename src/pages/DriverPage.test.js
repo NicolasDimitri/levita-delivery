@@ -25,9 +25,12 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
     const session = { access_token: 'test-token', user: { id: 'driver-1' } };
     const order = {
       id: 'order-1', display_id: '123', status: 'em_preparo', customer_name: 'Cliente Teste',
-      payment_category: 'online', total_value: 10, order_items: []
+      payment_category: 'online', total_value: 10, order_items: [], latitude: -7.2, longitude: -35.8
     };
+    const available = { ...order, id: 'order-2', customer_name: 'Cliente Disponível' };
     let rows = [order];
+    let availableRows = [available];
+    let metricsSaved = false;
     let pendingOrderQuery;
     let holdNext = false;
     const intervals = new Map();
@@ -37,7 +40,15 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       setInterval(callback) { intervals.set(++nextInterval, callback); return nextInterval; },
       clearInterval(id) { intervals.delete(id); }
     };
-    globalThis.fetch = async () => Response.json({ pending: [], metrics: [] });
+    globalThis.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      if (body.action !== 'get_store_metrics') throw new Error(`Chamada inesperada: ${body.action}`);
+      return Response.json({
+        metrics: metricsSaved ? body.orderIds.map(orderId => ({
+          orderId, distanceKm: orderId === order.id ? 4.3 : 5.2, durationMinutes: 15
+        })) : []
+      });
+    };
     supabase.auth.getSession = async () => ({ data: { session } });
     supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });
     supabase.from = table => {
@@ -61,7 +72,11 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       };
       return query;
     };
-    supabase.rpc = async () => ({ data: [], error: null });
+    supabase.rpc = async name => ({
+      data: name === 'get_available_delivery_orders' || name === 'get_available_order_metadata'
+        ? availableRows : [],
+      error: null
+    });
     const listeners = [];
     let statusCallback;
     const channel = {
@@ -79,6 +94,18 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       await act(async () => statusCallback('SUBSCRIBED'));
       const output = () => JSON.stringify(renderer.toJSON());
       assert.match(output(), /Cliente Teste/);
+      assert.doesNotMatch(output(), /4,3 km/);
+      metricsSaved = true;
+      await act(async () => { for (const callback of [...intervals.values()]) callback(); });
+      assert.match(output(), /4,3 km/);
+      const tabButton = label => renderer.root.findAllByType('button')
+        .find(button => button.children.some(child => typeof child === 'string' && child.startsWith(label)));
+      await act(async () => tabButton('Disponíveis').props.onClick());
+      assert.match(output(), /Cliente Disponível/);
+      assert.match(output(), /5,2 km/);
+      await act(async () => tabButton('Entregas').props.onClick());
+      assert.match(output(), /4,3 km/);
+      availableRows = [];
       const notification = listeners.find(item => item.filter.table === 'driver_order_notifications');
       assert.equal(notification.filter.filter, 'driver_id=eq.driver-1');
 

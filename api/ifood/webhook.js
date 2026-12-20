@@ -96,7 +96,16 @@ export default async function handler(req, res) {
       await recordWebhookAttempt(event, outcome);
     } catch (err) {
       processingFailed = true;
-      await recordWebhookAttempt(event, 'failed', err.message);
+      try {
+        await recordWebhookAttempt(event, 'failed', err.message);
+      } catch (attemptError) {
+        console.error('=== [WEBHOOK] FALHA AO REGISTRAR A TENTATIVA FALHA ===', {
+          eventId: event?.id || null,
+          code: event?.code || null,
+          orderId: event?.orderId || null,
+          error: attemptError.message
+        });
+      }
       console.error('=== [WEBHOOK] FALHA AO PROCESSAR EVENTO ===', {
         eventId: event?.id || null,
         code: event?.code || null,
@@ -133,7 +142,7 @@ async function processEvent(event) {
   if (already) {
     console.log('=== [WEBHOOK] evento duplicado ignorado ===', { eventId: event.id, code: event.code });
     if (['PLC', 'PLACED'].includes(String(event.code || '').toUpperCase())) {
-      await syncOrderSubtotalForOrder(event);
+      await handlePlaced(event);
     }
     return 'duplicate';
   }
@@ -208,6 +217,7 @@ async function recordWebhookAttempt(event, outcome, errorMessage = null) {
       error: error.message,
       codeError: error.code || null
     });
+    throw error;
   }
 }
 
@@ -359,7 +369,6 @@ async function handlePlaced(event) {
     .single();
 
   if (error) {
-    if (error.code === '23505') return;
     console.error('=== [WEBHOOK] FALHA AO INSERIR PEDIDO NO SUPABASE ===', {
       eventId: event.id,
       orderId: order.id,
@@ -460,17 +469,32 @@ async function handlePlaced(event) {
 }
 
 async function calculateStoreMetricsForPlacedOrder(order, event) {
-  if (!getOrderDestinationCoordinates(order)) return;
+  if (!getOrderDestinationCoordinates(order)) {
+    throw new Error(`Pedido ${event.orderId} sem coordenadas de destino para calcular métricas de rota`);
+  }
   const apiKey = process.env.ORS_API_KEY;
   if (!apiKey?.trim()) {
     console.error('=== [WEBHOOK] métricas de rota não calculadas: ORS_API_KEY ausente ===', {
       eventId: event.id,
       localOrderId: order.id
     });
-    return;
+    throw new Error('ORS_API_KEY ausente; não foi possível calcular métricas de rota');
   }
   try {
-    await ensureStoreMetrics(supabaseAdmin, [order], apiKey);
+    const metrics = await ensureStoreMetrics(supabaseAdmin, [order], apiKey);
+    if (!metrics.some(metric => metric.orderId === order.id)) {
+      throw new Error(`Métricas de rota do pedido ${event.orderId} ainda não foram persistidas`);
+    }
+    const { data: latestOrder, error: latestError } = await supabaseAdmin.from('orders')
+      .select('id, latitude, longitude, route_latitude, route_longitude')
+      .eq('id', order.id)
+      .single();
+    if (latestError) throw latestError;
+    const calculated = getOrderDestinationCoordinates(order);
+    const current = latestOrder && getOrderDestinationCoordinates(latestOrder);
+    if (!current || calculated.latitude !== current.latitude || calculated.longitude !== current.longitude) {
+      throw new Error(`O destino do pedido ${event.orderId} mudou durante o cálculo das métricas`);
+    }
   } catch (error) {
     console.error('=== [WEBHOOK] falha ao persistir métricas de rota do pedido ===', {
       eventId: event.id,

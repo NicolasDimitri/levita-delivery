@@ -221,15 +221,11 @@ export default function AdminPage() {
   useEffect(() => { if (tab === 'finalizados') loadFinalOrders(); }, [tab, loadFinalOrders]);
   useEffect(() => { loadDriverBalances(); }, [loadDriverBalances]);
 
-  const hasPendingDispatch = orders.some(order =>
-    order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
-  );
-
   useEffect(() => {
-    if (tab !== 'ativos' || (realtimeConnected && !hasPendingDispatch)) return undefined;
+    if (tab !== 'ativos') return undefined;
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
-  }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
+  }, [tab, loadOrders]);
 
   useEffect(() => {
     if (tab !== 'finalizados' || realtimeConnected) return undefined;

@@ -13,7 +13,7 @@ import DriverOption from './DriverOption';
 import { useNow } from '../lib/useNow';
 import { ACTIVE_STATUSES, BADGE_TONES, getTimeBadge, paymentInfo } from '../lib/orderView';
 import { getOrderHistory } from '../lib/orderHistory';
-import { hasCompleteRouteMetrics } from '../../lib/routeMetrics.js';
+import { hasCompleteRouteMetrics, isRouteMetricsBackfillEligible } from '../../lib/routeMetrics.js';
 
 const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
@@ -426,7 +426,8 @@ export default function OrderDetails({ order, drivers = [], metrics, onChanged, 
                     </button>
                   </div>
                 )}
-                {active && coordinates && !hasCompleteRouteMetrics(metrics) && (
+                {active && coordinates && isRouteMetricsBackfillEligible(order, now) &&
+                  !hasCompleteRouteMetrics(metrics) && (
                   <Button variant="secondary" size="sm" onClick={backfillRouteMetrics}
                     disabled={loading('metrics')} className="mt-2">
                     {loading('metrics') ? 'Calculando métricas...' : 'Calcular métricas ausentes'}

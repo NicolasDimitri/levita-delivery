@@ -101,7 +101,10 @@ test('entregador vê distância e tempo juntos no card da entrega', async () => 
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: new Date(Date.now() - 60000).toISOString() }), /Atrasado/);
     assert.match(render(AvailableOrderCard, { ...order, status: 'recebido' }), /Aceite da loja/);
     assert.match(render(AvailableOrderCard, { ...order, delivery_date_time: null }), /Previsão indisponível/);
-    assert.match(render(DeliveryCard, order), /Previsão de entrega/);
+    const assignedPreDispatch = render(DeliveryCard, order);
+    assert.match(assignedPreDispatch, /Previsão de entrega/);
+    assert.match(assignedPreDispatch, /5,6 km/);
+    assert.match(assignedPreDispatch, /11 min/);
     assert.match(render(DeliveryCard, { ...order, delivery_date_time: new Date(Date.now() - 61000).toISOString() }), /Atrasado 1:[0-5][0-9]/);
     assert.match(render(DeliveryCard, { ...order, delivery_date_time: null }), /Previsão indisponível/);
   });
@@ -376,5 +379,21 @@ test('detalhes avisam coordenadas ausentes só em pedidos ativos e permitem alte
     assert.ok(inTransit.includes('Alterar endereço'));
     assert.ok(inTransit.includes('Alterar localização'));
     assert.ok(render(base).includes('role="dialog"'));
+  });
+});
+
+test('backfill manual fica oculto durante os primeiros 60 segundos e aparece para pedido antigo', async () => {
+  await withModules(({ OrderDetails }) => {
+    const render = order => renderToStaticMarkup(React.createElement(OrderDetails, {
+      order, drivers: [], onClose() {}
+    }));
+    const order = {
+      ...base, status: 'pronto', latitude: -7.2, longitude: -35.8,
+      created_at: new Date(Date.now() - 30_000).toISOString()
+    };
+    assert.doesNotMatch(render(order), /Calcular métricas ausentes/);
+    assert.match(render({
+      ...order, created_at: new Date(Date.now() - 61_000).toISOString()
+    }), /Calcular métricas ausentes/);
   });
 });
