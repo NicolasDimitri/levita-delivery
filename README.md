@@ -203,7 +203,7 @@ Se `migration_order_service_fee.sql` já tiver sido executada no banco, execute 
 
 **Estoque:** acesse **Estoque** no painel de pedidos para cadastrar locais e itens, consultar saldos e registrar aumentos ou diminuições com justificativa. Escolha um único local compartilhado para itens usados pelas três lojas. O saldo mostrado pertence ao local selecionado; o cadastro do item não cria estoque automaticamente.
 
-**Lista de compras:** execute `supabase/migration_shopping_list.sql` uma vez no banco Supabase de cada ambiente antes de publicar a tela. No painel de pedidos, acesse **Lista de compras** (no celular, pelo menu **Mais**). Administradores compartilham os itens e podem marcá-los ou desmarcá-los como comprados; informe a quantidade com a unidade e o local de compra.
+**Lista de compras:** execute `supabase/migration_shopping_list.sql` uma vez no banco Supabase de cada ambiente antes de publicar a tela. No painel de pedidos, acesse **Lista de compras** (no celular, pelo menu **Mais**). Use o botão flutuante **Adicionar item** para informar o nome, a quantidade com a unidade e o local de compra. Administradores compartilham os itens e podem marcá-los ou desmarcá-los como comprados.
 
 Antes de usar a tela em cada ambiente, execute `supabase/migration_inventory.sql` uma vez no banco Supabase com o schema existente. A migração foi executada em desenvolvimento, mas **ainda precisa ser executada em produção** antes da publicação. Para um banco novo, rode também essa migração após o schema principal.
 

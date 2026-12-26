@@ -56,18 +56,35 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       return profile ? React.createElement(ShoppingListPage) : null;
     }
     try {
+      const dialog = {
+        open: false,
+        showModal() { this.open = true; },
+        close() { this.open = false; },
+      };
       await act(async () => {
         renderer = TestRenderer.create(React.createElement(MemoryRouter, null,
-          React.createElement(AuthProvider, null, React.createElement(AuthenticatedPage))));
+          React.createElement(AuthProvider, null, React.createElement(AuthenticatedPage))), {
+          createNodeMock: element => element.type === 'dialog' ? dialog : null,
+        });
       });
       assert.match(JSON.stringify(renderer.toJSON()), /Nenhum item na lista/);
-      const inputs = renderer.root.findAllByType('input');
+      const openForm = () => renderer.root.findByProps({ 'aria-haspopup': 'dialog' }).props.onClick();
+      assert.equal(renderer.root.findAllByType('form').length, 0);
+      await act(async () => openForm());
+      assert.equal(dialog.open, true);
+      await act(async () => renderer.root.findByType('dialog').props.onCancel({ preventDefault() {} }));
+      assert.equal(dialog.open, false);
+      assert.equal(renderer.root.findAllByType('form').length, 0);
+      await act(async () => openForm());
+      let inputs = renderer.root.findAllByType('input');
       await act(async () => {
         inputs[0].props.onChange({ target: { value: ' Banana ' } });
         inputs[1].props.onChange({ target: { value: ' 2 kg ' } });
         inputs[2].props.onChange({ target: { value: ' Hortifruti ' } });
       });
       await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+      assert.equal(dialog.open, false);
+      assert.equal(renderer.root.findAllByType('form').length, 0);
       assert.deepEqual({ name: rows[0].name, quantity: rows[0].quantity, place: rows[0].place },
         { name: 'Banana', quantity: '2 kg', place: 'Hortifruti' });
       let itemButton = renderer.root.findByProps({ 'aria-pressed': false });
@@ -75,17 +92,18 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       await act(async () => itemButton.props.onClick());
       itemButton = renderer.root.findByProps({ 'aria-pressed': true });
       assert.match(JSON.stringify(renderer.toJSON()), /line-through/);
+      await act(async () => openForm());
+      inputs = renderer.root.findAllByType('input');
       await act(async () => {
         inputs[0].props.onChange({ target: { value: 'Leite' } });
         inputs[1].props.onChange({ target: { value: '1 L' } });
         inputs[2].props.onChange({ target: { value: 'Mercado' } });
       });
       await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
-      assert.deepEqual(renderer.root.findAllByType('dd').map(node => node.children[0]), ['1', '1']);
       const itemButtons = renderer.root.findAll(node => node.type === 'button' && typeof node.props['aria-pressed'] === 'boolean');
       assert.deepEqual(itemButtons.map(node => node.props['aria-pressed']), [false, true]);
       await act(async () => itemButton.props.onClick());
-      assert.deepEqual(renderer.root.findAllByType('dd').map(node => node.children[0]), ['2', '0']);
+      assert.equal(renderer.root.findAllByProps({ 'aria-pressed': true }).length, 0);
       assert.equal(rows[0].purchased, false);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
