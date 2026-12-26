@@ -45,7 +45,7 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
             Object.assign(rows.find(row => row.id === id), payload);
             return { data: { ...rows.find(row => row.id === id) }, error: null };
           }
-          const item = { id: '1', purchased: false, created_at: '2026-01-01', ...payload };
+          const item = { id: String(rows.length + 1), purchased: false, created_at: '2026-01-01', ...payload };
           rows.push(item);
           return { data: { ...item }, error: null };
         },
@@ -75,8 +75,17 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       await act(async () => itemButton.props.onClick());
       itemButton = renderer.root.findByProps({ 'aria-pressed': true });
       assert.match(JSON.stringify(renderer.toJSON()), /line-through/);
+      await act(async () => {
+        inputs[0].props.onChange({ target: { value: 'Leite' } });
+        inputs[1].props.onChange({ target: { value: '1 L' } });
+        inputs[2].props.onChange({ target: { value: 'Mercado' } });
+      });
+      await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+      assert.deepEqual(renderer.root.findAllByType('dd').map(node => node.children[0]), ['1', '1']);
+      const itemButtons = renderer.root.findAll(node => node.type === 'button' && typeof node.props['aria-pressed'] === 'boolean');
+      assert.deepEqual(itemButtons.map(node => node.props['aria-pressed']), [false, true]);
       await act(async () => itemButton.props.onClick());
-      assert.equal(renderer.root.findByProps({ 'aria-pressed': false }).props.disabled, false);
+      assert.deepEqual(renderer.root.findAllByType('dd').map(node => node.children[0]), ['2', '0']);
       assert.equal(rows[0].purchased, false);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
