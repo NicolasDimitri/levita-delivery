@@ -10,12 +10,14 @@ import { Buffer } from 'node:buffer';
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { getOrderDetails, classifyPayment } from '../../lib/ifood.js';
 import { getDeliveryCoordinates, getOrderDestinationCoordinates, getPreviousRouteCorrection } from '../../lib/deliveryAddress.js';
-import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
-import { ensureStoreMetrics } from '../../lib/storeRouteMetrics.js';
+import { recordDriverEarnings, ensureMetricsAndFillEarnings } from '../../lib/driverRouteEarnings.js';
+import { classifyFulfillment, isOwnDelivery } from '../../lib/orderFulfillment.js';
 
 export const config = {
   api: { bodyParser: false }
 };
+
+const ROUTE_ORDER_FIELDS = 'id, fulfillment_type, latitude, longitude, route_latitude, route_longitude';
 
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
@@ -221,14 +223,34 @@ async function recordWebhookAttempt(event, outcome, errorMessage = null) {
   }
 }
 
-async function updateOrderStatusFromEvent(event, targetStatus, allowedStatuses, additionalValues = {}) {
-  const { data: order, error: orderError } = await supabaseAdmin
+// Eventos podem chegar fora de ordem: só avança o status, nunca regride.
+// Pedido ainda inexistente é importado primeiro (como um PLC) antes de aplicar o evento.
+async function findOrderForEvent(event, fields) {
+  const { data: order, error } = await supabaseAdmin
     .from('orders')
-    .select('id, status')
+    .select(fields)
     .eq('ifood_order_id', event.orderId)
     .maybeSingle();
-  if (orderError) throw orderError;
-  if (!order) throw new Error(`Pedido ${event.orderId} não encontrado para evento ${event.code}`);
+  if (error) throw error;
+  if (order) return order;
+  console.warn('=== [WEBHOOK] evento antes do pedido existir; importando pedido ===', {
+    eventId: event.id,
+    code: event.code,
+    orderId: event.orderId
+  });
+  await handlePlaced(event);
+  const { data: imported, error: importedError } = await supabaseAdmin
+    .from('orders')
+    .select(fields)
+    .eq('ifood_order_id', event.orderId)
+    .maybeSingle();
+  if (importedError) throw importedError;
+  if (!imported) throw new Error(`Pedido ${event.orderId} não encontrado para evento ${event.code}`);
+  return imported;
+}
+
+async function updateOrderStatusFromEvent(event, targetStatus, allowedStatuses, additionalValues = {}) {
+  const order = await findOrderForEvent(event, 'id, status');
 
   if (!allowedStatuses.includes(order.status)) {
     console.log('=== [WEBHOOK] transição já aplicada ou status mais avançado; sem alteração ===', {
@@ -275,22 +297,36 @@ async function handleConfirmed(event) {
 }
 
 async function handleDispatched(event) {
-  await updateOrderStatusFromEvent(event, 'em_rota', ['pronto'], {
-    ifood_dispatched_at: new Date().toISOString(),
-    ifood_dispatching_at: null
-  });
+  const order = await findOrderForEvent(event, 'id, status, ifood_dispatched_at');
+  const dispatchedAt = order.ifood_dispatched_at || new Date().toISOString();
+  if (['recebido', 'em_preparo', 'pronto'].includes(order.status)) {
+    await updateOrderStatusFromEvent(event, 'em_rota', ['recebido', 'em_preparo', 'pronto'], {
+      ifood_dispatched_at: dispatchedAt,
+      ifood_dispatching_at: null
+    });
+  } else if (!order.ifood_dispatched_at) {
+    // DSP atrasado (pedido já em rota, entregue ou cancelado): registra a prova de saída sem mudar o status.
+    const { error } = await supabaseAdmin.from('orders')
+      .update({ ifood_dispatched_at: dispatchedAt, ifood_dispatching_at: null })
+      .eq('id', order.id)
+      .is('ifood_dispatched_at', null);
+    if (error) throw error;
+  }
   await syncOrderSubtotalForOrder(event);
+  if (['entregue', 'cancelado'].includes(order.status)) {
+    await recordDriverEarnings(supabaseAdmin, order);
+  }
 }
 
 async function handleReadyToPickup(event) {
-  await updateOrderStatusFromEvent(event, 'pronto', ['em_preparo']);
+  await updateOrderStatusFromEvent(event, 'pronto', ['recebido', 'em_preparo']);
   await syncOrderSubtotalForOrder(event);
 }
 
 async function handlePlaced(event) {
   const { data: existingOrder, error: existingOrderError } = await supabaseAdmin
     .from('orders')
-    .select('id, latitude, longitude, route_latitude, route_longitude')
+    .select(ROUTE_ORDER_FIELDS)
     .eq('ifood_order_id', event.orderId)
     .maybeSingle();
   if (existingOrderError) throw existingOrderError;
@@ -334,8 +370,17 @@ async function handlePlaced(event) {
     if (customerError) throw customerError;
   }
 
+  const fulfillmentType = classifyFulfillment(order);
+  if (!order.orderType) {
+    console.warn('=== [WEBHOOK] pedido sem orderType; tratado como entrega própria ===', {
+      eventId: event.id,
+      orderId: order.id
+    });
+  }
+
   const orderData = {
       ifood_order_id: order.id,
+      fulfillment_type: fulfillmentType,
       display_id: order.displayId,
       merchant_id: order.merchant?.id,
       ifood_customer_id: customer.id,
@@ -469,6 +514,7 @@ async function handlePlaced(event) {
 }
 
 async function calculateStoreMetricsForPlacedOrder(order, event) {
+  if (!isOwnDelivery(order)) return;
   if (!getOrderDestinationCoordinates(order)) {
     throw new Error(`Pedido ${event.orderId} sem coordenadas de destino para calcular métricas de rota`);
   }
@@ -481,7 +527,7 @@ async function calculateStoreMetricsForPlacedOrder(order, event) {
     throw new Error('ORS_API_KEY ausente; não foi possível calcular métricas de rota');
   }
   try {
-    const metrics = await ensureStoreMetrics(supabaseAdmin, [order], apiKey);
+    const metrics = await ensureMetricsAndFillEarnings(supabaseAdmin, [order], apiKey);
     if (!metrics.some(metric => metric.orderId === order.id)) {
       throw new Error(`Métricas de rota do pedido ${event.orderId} ainda não foram persistidas`);
     }
@@ -506,13 +552,7 @@ async function calculateStoreMetricsForPlacedOrder(order, event) {
 }
 
 async function handleConcluded(event) {
-  const { data: order, error: orderError } = await supabaseAdmin
-    .from('orders')
-    .select('id, status, driver_id, ifood_order_id, subtotal, latitude, longitude, route_latitude, route_longitude')
-    .eq('ifood_order_id', event.orderId)
-    .maybeSingle();
-  if (orderError) throw orderError;
-  if (!order) throw new Error(`Pedido ${event.orderId} não encontrado para conclusão`);
+  const order = await findOrderForEvent(event, 'id, status, driver_id, ifood_order_id, subtotal');
   if (order.status === 'cancelado') {
     console.warn('=== [WEBHOOK] CONCLUSÃO IGNORADA: pedido já cancelado ===', {
       eventId: event.id,
@@ -525,28 +565,25 @@ async function handleConcluded(event) {
   await syncOrderSubtotal(order, event);
 
   let statusUpdated = false;
-  let creditOrder = order;
   if (order.status !== 'entregue') {
     const { data: updatedOrder, error: updateError } = await supabaseAdmin
       .from('orders')
       .update({ status: 'entregue', delivered_at: new Date().toISOString() })
       .eq('id', order.id)
       .neq('status', 'cancelado')
-      .select('id, status, driver_id, latitude, longitude, route_latitude, route_longitude')
+      .select('id, status')
       .maybeSingle();
     if (updateError) throw updateError;
     statusUpdated = Boolean(updatedOrder);
-    if (updatedOrder) creditOrder = updatedOrder;
     if (!updatedOrder) {
       const { data: latestOrder, error: latestOrderError } = await supabaseAdmin
         .from('orders')
-        .select('id, status, driver_id, latitude, longitude, route_latitude, route_longitude')
+        .select('id, status')
         .eq('id', order.id)
         .single();
       if (latestOrderError) throw latestOrderError;
       if (latestOrder.status === 'cancelado') return;
       if (latestOrder.status !== 'entregue') throw new Error('Não foi possível atualizar o status concluído');
-      creditOrder = latestOrder;
     }
   }
 
@@ -559,9 +596,8 @@ async function handleConcluded(event) {
     statusUpdated
   });
 
-  if (creditOrder.driver_id) {
-    await recordDriverEarnings(supabaseAdmin, creditOrder);
-  }
+  // O crédito relê o pedido: exige entrega própria, despacho registrado e usa o entregador atual.
+  await recordDriverEarnings(supabaseAdmin, order);
 }
 
 async function syncOrderSubtotalForOrder(event) {
@@ -597,10 +633,13 @@ async function syncOrderSubtotal(order, event) {
     });
     return;
   }
+  const values = { subtotal: orderDetails };
+  // Snapshot que faltava na criação também define o tipo de atendimento.
+  if (orderDetails.orderType) values.fulfillment_type = classifyFulfillment(orderDetails);
   const { error } = await supabaseAdmin
     .from('orders')
-    .update({ subtotal: orderDetails })
-    .eq('id', order.id)
+    .update(values)
+    .eq('id', order.id);
   if (error) throw error;
 
   console.log('=== [WEBHOOK] subtotal atualizado pelo iFood ===', {
@@ -612,19 +651,18 @@ async function syncOrderSubtotal(order, event) {
 }
 
 async function handleCancelled(event) {
-  const { data: order, error: orderError } = await supabaseAdmin
-    .from('orders')
-    .select('id, status')
-    .eq('ifood_order_id', event.orderId)
-    .maybeSingle();
-  if (orderError) throw orderError;
-  if (!order) throw new Error(`Pedido ${event.orderId} não encontrado para cancelamento`);
+  const order = await findOrderForEvent(event, 'id, status');
   if (order.status === 'entregue') return;
 
-  const { error: updateError } = await supabaseAdmin
-    .from('orders')
-    .update({ status: 'cancelado' })
-    .eq('id', order.id)
-    .neq('status', 'entregue');
-  if (updateError) throw updateError;
+  if (order.status !== 'cancelado') {
+    const { error: updateError } = await supabaseAdmin
+      .from('orders')
+      .update({ status: 'cancelado' })
+      .eq('id', order.id)
+      .neq('status', 'entregue');
+    if (updateError) throw updateError;
+  }
+
+  // Despacho é a prova de saída: quem saiu com o pedido cancelado recebe o repasse.
+  await recordDriverEarnings(supabaseAdmin, order);
 }
