@@ -130,7 +130,11 @@ Em produção, anote os 3 `merchantId` retornados para `IFOOD_MERCHANT_IDS`. No 
 
 ### 2.6 Preparar o aplicativo de teste para homologação
 
-No ambiente de desenvolvimento, use as credenciais do aplicativo de teste em `IFOOD_CLIENT_ID` e `IFOOD_CLIENT_SECRET` e deixe exatamente um `merchantId` de teste em `IFOOD_MERCHANT_IDS`. A identificação do ambiente usa essa lista: com exatamente um ID a homologação fica habilitada; com mais de um ID (configuração de produção) as operações ficam bloqueadas. Não misture IDs de lojas de produção na configuração de desenvolvimento.
+A tela **Gestão da loja** existe somente no ambiente de testes. Ela exige duas variáveis explícitas, independentes do modo de build do Vite (o preview também compila em `production`): `VITE_IFOOD_HOMOLOGATION_ENABLED=true` (link e rota no navegador, definida no build) e `IFOOD_HOMOLOGATION_ENABLED=true` (funções `/api`). Não defina nenhuma das duas em produção; sem elas, a rota não é gerada no bundle e o servidor responde 404.
+
+No ambiente de desenvolvimento, use as credenciais do aplicativo de teste em `IFOOD_CLIENT_ID` e `IFOOD_CLIENT_SECRET` e deixe exatamente um `merchantId` de teste em `IFOOD_MERCHANT_IDS`. Mesmo com as flags ativas, mais de um ID bloqueia as operações. Não misture IDs de lojas de produção na configuração de desenvolvimento.
+
+Ao aplicar horários de funcionamento, a tela envia os turnos que leu e o servidor relê os horários atuais no iFood antes de gravar: se a leitura falhar (502) ou os horários tiverem mudado (409), nada é alterado. Atualize a tela e tente novamente.
 
 Os IDs disponíveis podem ser conferidos na tela **Gestão da loja** do painel administrativo. As operações de pausa, horário, categoria, item, preço e disponibilidade alteram os dados da loja selecionada. A interface indica o ambiente de teste; as credenciais permanecem no servidor e não são expostas ao navegador.
 
@@ -158,40 +162,33 @@ Antes de publicar a confirmação de entrega, aplique `supabase/migration_delive
 
 ---
 
-## 4. Testando localmente antes do deploy
+## 4. Testes e build
 
 ```bash
 npm install
-cp .env.example .env.local   # preencha com seus valores reais
-npm run dev
+npm test        # testes Node (lib/ e src/), sem banco, iFood ou ORS reais
+npm run build   # build de produção do Vite
 ```
 
-O frontend abre em `http://localhost:5173`. As funções `/api` **não rodam** com `npm run dev` puro (isso é só o Vite). Pra testar as funções localmente, instale a CLI da Vercel e use:
-
-```bash
-npm install -g vercel
-vercel dev
-```
-
-Isso roda frontend + funções serverless juntos localmente.
+Não há servidor local de desenvolvimento: as funções `/api` rodam na Vercel e o webhook na Edge Function do Supabase. Valide mudanças em um deploy de preview ligado ao banco de desenvolvimento.
 
 ---
 
 **Despacho sem confirmação:** se o Gestor de Pedidos do iFood mostrar o pedido como despachado/em rota, mas o painel continuar em “Pronto”, use **Sincronizar após confirmar no iFood** no cartão do pedido. Essa ação não chama o iFood nem reenvia o despacho; apenas corrige o status local após a confirmação manual.
 
-**Rotas do entregador:** Google Maps e Waze usam as coordenadas do iFood ou as coordenadas corrigidas. No **Menu** inferior é possível escolher o aplicativo, recalcular distâncias e usar **Retornar à loja** no aplicativo escolhido, mesmo sem pedidos ativos. A preferência de GPS fica salva no navegador. O administrador também pode informar um endereço textual diretamente ao GPS; ele não altera as coordenadas usadas no cálculo do repasse.
+**Rotas do entregador:** a navegação é feita pedido a pedido. Cada entrega em rota tem o botão **Iniciar rota** no Google Maps ou no Waze, conforme a preferência escolhida no **Menu**, usando as coordenadas do iFood ou as corrigidas. **Retornar à loja** continua no menu, mesmo sem pedidos ativos. A preferência de GPS fica salva no navegador. O administrador também pode informar um endereço textual diretamente ao GPS; ele não altera as coordenadas usadas no cálculo do repasse. Não há agrupamento de pedidos, sugestão de ordem nem recálculo de distâncias.
 
-As flags mostram uma seta para uma das oito direções geográficas e a distância aproximada da loja pela Matrix. As cores são verde até 2 km, amarelo acima de 2 até 4 km e vermelho acima de 4 km. **Recalcular distâncias** consulta a Matrix e o tempo shortest, partindo da última entrega concluída ou, se não houver, da loja; atualiza somente o estado da tela para pedidos em rota e não modifica a distância histórica do repasse. A Matrix pública não oferece atualmente `preference: shortest`; seu resultado segue a preferência padrão do serviço.
+As flags mostram somente direção, distância e tempo. A distância exibida usa a Matrix do OpenRouteService, com a preferência padrão; o tempo usa `Directions` com `preference: shortest`. Essa mesma resposta `shortest` fornece a distância usada no repasse, evitando uma segunda chamada Directions. Distância, tempo e coordenadas usadas são salvos em `order_route_metrics` e reutilizados ao recarregar a tela; o ORS só é consultado novamente se os dados não existirem ou se as coordenadas da loja ou do destino mudarem. As cores da distância são verde até 2 km, amarelo acima de 2 até 4 km e vermelho acima de 4 km. A Matrix não aceita `preference: shortest`.
 
-Em **Detalhes e outras ações**, o administrador pode alterar a localização por coordenadas ou pesquisar e confirmar um ponto no mapa. A correção é usada na navegação, no planejamento, nas distâncias e no cálculo do repasse e substitui o endereço textual manual, se houver. As setas continuam usando as coordenadas originais do iFood. Também é possível restaurar a localização do iFood. A busca envia o endereço ao OpenRouteService e usa mapas do OpenStreetMap.
-
-**Planejamento de rotas (desenvolvimento):** selecione até seis pedidos disponíveis para sugerir grupos de até três, usando as coordenadas efetivas e limitando o percurso até cada cliente a 30% acima da rota direta. A escolha dos grupos é heurística, não uma otimização global. O entregador pode sugerir a melhor ordem para suas entregas antes de sair; o cálculo parte da loja, sem retorno e sem considerar trânsito ou prazo. As sugestões são manuais e não atribuem pedidos. Comparar seis pedidos pode fazer até 36 consultas Directions.
+Em **Detalhes e outras ações**, o administrador pode alterar a localização por coordenadas ou pesquisar e confirmar um ponto no mapa. A correção é usada na navegação, nas métricas de rota e no cálculo do repasse; ela substitui o endereço textual manual, se houver. Também é possível restaurar a localização do iFood. A busca envia o endereço ao OpenRouteService e usa mapas do OpenStreetMap. Sem correção, são usadas as coordenadas do iFood.
 
 Antes de publicar as mudanças, execute `supabase/migration_order_route_coordinates.sql`, `supabase/migration_saved_delivery_route_label.sql`, `supabase/migration_available_order_directions.sql` e `supabase/migration_manual_navigation_address.sql` no banco do ambiente correspondente. A correção anterior do último pedido do cliente é reutilizada apenas quando o endereço e as coordenadas originais do iFood coincidem exatamente.
 
 Antes de publicar, confira o banco de cada ambiente e aplique `supabase/migration_order_store_route_metrics.sql` se necessário; depois aplique `supabase/migration_route_metric_claims_compatibility.sql`. Essa migração de transição preserva as duas interfaces de reserva (`claim_order_store_route_metrics` e `claim_order_store_route_metric`) e os claims ativos, tanto em bancos com `claimed_at` quanto nos com `lease_until`; não reaplique a antiga `migration_order_store_route_metric_claims.sql` depois dela. Para um banco novo, execute a migração de transição após criar a tabela de métricas. Aplique-a **antes** de publicar o novo código, inclusive se houver versões antigas em execução. Não substitua nem reaplique a migração da main: ela tem outro esquema de claims.
 
-As métricas da loja ficam em tabela acessível apenas ao serviço. O webhook calcula e persiste a distância Matrix padrão para exibição, a duração shortest para exibição e a distância shortest para o repasse quando o pedido entra; as telas apenas leem o cache e nunca chamam o OpenRouteService ao carregar ou atualizar. A reserva no banco impede que o backfill administrativo concorra com o cálculo inicial. O backfill manual só fica disponível 60 segundos após a criação; a correção de coordenadas também respeita essa janela. Falhas no cálculo inicial retornam erro no webhook para permitir nova tentativa e ficam registradas nos logs e nas tentativas do webhook. Sem coordenadas válidas, é necessário corrigir a localização. As listas atualizam as métricas periodicamente mesmo com Realtime conectado. O recálculo manual da rota do entregador parte da última entrega e não altera essas métricas.
+As métricas da loja ficam em tabela acessível apenas ao serviço. A reserva no banco impede que o backfill administrativo concorra com o cálculo inicial. O backfill manual só fica disponível 60 segundos após a criação; a correção de coordenadas também respeita essa janela. Falhas no cálculo inicial retornam erro no webhook para permitir nova tentativa e ficam registradas nos logs e nas tentativas do webhook.
+
+Ao receber cada pedido de entrega própria, o sistema faz duas consultas ao OpenRouteService: uma distância Matrix padrão para exibição e uma rota Directions `shortest`, cuja duração aparece na tela e cuja distância exata é usada no repasse. Ambas partem da loja (latitude -7.224483, longitude -35.868339) até o destino efetivo e ficam salvas com o pedido; as telas, o aceite e a conclusão não consultam o ORS. O perfil é de carro, não moto. Para o repasse, até 2,5 km são R$ 5; acima de 2,5 até 3,5 km, R$ 6; acima de 3,5 até 4,5 km, R$ 7; acima de 4,5 km, R$ 8. Se ainda não houver métrica salva na conclusão, o repasse fica pendente (sem nova chamada ao ORS) e é preenchido a partir do cache assim que a métrica for salva. Entregas sem coordenadas ou cuja consulta falhe ficam sem crédito, sinalizadas como pendentes na carteira e na aba Entregadores; o administrador pode tentar novamente nessa aba. Para um pedido já concluído sem coordenadas válidas, é necessário corrigir os dados no banco antes de tentar novamente. O saldo mostrado não inclui repasses pendentes.
 
 Confirme qual URL recebe os eventos iFood em cada ambiente. Atualizar o frontend ou a Vercel não atualiza a Edge Function: se a entrada for `ifood-webhook` no Supabase, é necessário publicar separadamente essa função com o código atualizado após a migração e configurar `ORS_API_KEY` nos segredos desse ambiente. Se a entrada for a API da Vercel, publique o handler correspondente e configure a chave nesse servidor.
 
@@ -289,3 +286,38 @@ Para limpar os registros do banco de desenvolvimento, execute `supabase/migratio
 - **Nomes de campos de adicionais**: no arquivo `api/ifood/webhook.js`, a leitura dos adicionais (`item.options`) foi feita com base na documentação pública, mas o iFood às vezes varia esse campo por categoria de pedido. Gere um pedido de teste real e confira o JSON antes de confiar 100% nisso — ajuste se precisar.
 - **Prazo de confirmação**: o iFood cancela automaticamente pedidos não confirmados em poucos minutos. Fique de olho na tela de admin com alguma notificação sonora/visual se for usar isso de verdade no dia a dia (não incluído neste MVP).
 - **Esse projeto não inclui polling como rede de segurança** — se o webhook falhar ou cair por algum motivo, o pedido só vai aparecer quando o próximo evento (ex: CONCLUDED) chegar. Pra produção séria, vale adicionar um polling de segurança depois.
+
+---
+
+## 7. Tipo de atendimento, repasse e contestação (rollout)
+
+**Ordem das migrações** (em cada ambiente, desenvolvimento antes de produção): `supabase/migration_order_fulfillment.sql` → `supabase/migration_driver_access.sql` → `supabase/migration_driver_payments.sql`. Publique a Edge Function `ifood-webhook` e o deploy da Vercel depois da primeira migração; o código trata a coluna ausente como entrega própria, mas só a migração protege a atribuição no banco.
+
+A migração `migration_order_fulfillment.sql`:
+
+- cria `orders.fulfillment_type` (`delivery`, `pickup`, `external`, padrão `delivery`) e preenche os pedidos existentes pelo `subtotal` do iFood: `orderType` diferente de `DELIVERY` vira retirada; `DELIVERY` com `deliveredBy` diferente de `MERCHANT` vira entrega do iFood; sem `orderType`, continua entrega própria. Pagamentos, repasses e históricos existentes não são alterados;
+- impede, por gatilho, atribuir entregador a pedido que não seja entrega própria ou que já esteja finalizado, e trocar o entregador quando já existe comprovante de entrega ou verificação de código em andamento de outro entregador;
+- cria a reserva curta de verificação do código (RPCs `claim/release/record_delivery_verification*`, só `service_role`);
+- cria `order_disputes` e inclui nas consultas de repasse da loja os cancelados com ressarcimento confirmado.
+
+**Comportamento:**
+
+- Retirada no balcão e entrega do iFood aparecem no painel identificadas, sem endereço obrigatório, entregador, despacho, métricas de rota (ORS) ou repasse.
+- O crédito do entregador usa o despacho registrado como prova de saída: na conclusão ou no cancelamento, credita o entregador atual de um pedido de entrega própria despachado. Atribuição sozinha não gera crédito. Eventos fora de ordem não regridem o status; um despacho tardio só completa a prova de saída.
+- **Registrar repasse manualmente** (detalhes de pedido finalizado) credita quem saiu quando o despacho não foi registrado. Nunca sobrescreve um histórico existente; diferenças seguem por **Ajustar saldo**.
+- **Contestar** (pedidos cancelados) é só um registro interno: abra a contestação no portal do iFood. O valor entra no repasse estimado da loja apenas quando marcado como ressarcido, com o valor confirmado.
+- O repasse do entregador aparece nos cartões e detalhes como *registrado* (histórico) ou *estimado* (métrica shortest salva); sem um dos dois, aparece como pendente.
+- O valor a cobrar usa `payment_raw.pending` quando informado (inclusive zero ou parcial); sem ele, zero para pagamento online e o total nos demais — a mesma regra para administrador e entregador.
+- Na confirmação por código, o mesmo código já reprovado pelo iFood para o pedido é recusado sem nova consulta. Falhas incertas (rede, timeout, 429, 5xx) não são memorizadas: a tela consulta a situação do pedido e não reenvia o código automaticamente.
+
+**Uso do ORS:** somente na entrada do pedido de entrega própria (Matrix padrão para a distância exibida e Directions `shortest` para duração e repasse). Exceções mantidas: **Calcular métricas antigas** e **Tentar novamente** na aba Entregadores (recuperação explícita do administrador) e a reconciliação agendada de pedidos cuja métrica falhou. Telas, aceite, atualização e conclusão não chamam o ORS; repasses pendentes são preenchidos a partir das métricas salvas.
+
+**Revisão de legados** (somente leitura; não crie nem estorne créditos automaticamente): a consulta comentada ao final de `migration_order_fulfillment.sql` lista retiradas/entregas do iFood com histórico ou entregador e cancelados despachados com entregador. Revise caso a caso e use **Ajustar saldo** se necessário.
+
+**Limitações conhecidas:**
+
+- Se a resposta do iFood à verificação demorar mais que a reserva (60 s) e o pedido for reatribuído nesse intervalo, o comprovante não é gravado para ninguém; o evento de conclusão do iFood credita o entregador atual.
+- Após uma falha incerta, a reserva bloqueia a reatribuição por até 60 s.
+- Um pedido reclassificado como retirada depois de atribuído mantém o entregador já vinculado; revise manualmente.
+- O ressarcimento entra na semana da data original do pedido.
+- Para entregas do iFood, a estimativa de repasse da loja ainda soma a taxa de entrega do pedido.

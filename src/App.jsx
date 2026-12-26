@@ -7,7 +7,6 @@ import AdminPage from './pages/AdminPage';
 import DriverPage from './pages/DriverPage';
 import ExpensesPage from './pages/ExpensesPage';
 import InventoryPage from './pages/InventoryPage';
-import DevBanner from './components/DevBanner';
 import { IFOOD_HOMOLOGATION_ENABLED } from './lib/featureFlags';
 
 // Carregada só quando a flag do ambiente de testes está ativa; sem ela o chunk nem é gerado.
@@ -62,7 +61,6 @@ export default function App() {
 
   return (
     <>
-      <DevBanner />
       {error && <p role="alert" className="bg-amber-50 p-2 text-center text-sm text-amber-900">{error}</p>}
       <Routes key={session?.user.id}>
         <Route path="/login" element={<LoginPage />} />
