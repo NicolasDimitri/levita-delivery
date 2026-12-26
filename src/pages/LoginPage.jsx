@@ -25,16 +25,16 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-
-    if (signInError) {
+    try {
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+      if (signInError) throw signInError;
+    } catch (signInError) {
+      setError(signInError.code === 'invalid_credentials'
+        ? 'E-mail ou senha incorretos.'
+        : 'Não foi possível entrar. Verifique sua conexão e a confirmação do e-mail.');
+    } finally {
       setLoading(false);
-      setError('E-mail ou senha incorretos.');
-      return;
     }
-
-    // não navega aqui — o useEffect acima faz isso assim que o perfil
-    // (admin/driver) terminar de carregar no contexto
   }
 
   return (

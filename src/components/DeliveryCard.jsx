@@ -101,7 +101,7 @@ export default function DeliveryCard({
 
       <div className="mb-3 grid grid-cols-2 gap-2">
         {order.delivery_date_time && Number.isFinite(new Date(order.delivery_date_time).getTime())
-          ? <CountdownTimer target={order.delivery_date_time} start={order.subtotal?.createdAt} label="Previsão de entrega" size="lg" />
+          ? <CountdownTimer target={order.delivery_date_time} start={order.order_created_at} label="Previsão de entrega" size="lg" />
           : <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 text-sm text-gray-600">Previsão indisponível</p>}
         <PaymentBadge category={order.payment_category} value={amountToCollect} />
       </div>

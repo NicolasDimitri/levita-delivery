@@ -9,7 +9,8 @@ import DriverMenu from '../components/DriverMenu';
 import NavigationIcon from '../components/NavigationIcon';
 import { useApi } from '../lib/useApi';
 import { fmtBRL } from '../lib/constants';
-import { calculateDriverBalance } from '../lib/driverBalance';
+import { useDriverBalances } from '../lib/useDriverBalances';
+import DriverRideHistory from '../components/DriverRideHistory';
 import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
 import { getDispatchPaymentWarnings } from '../lib/dispatchPaymentWarnings';
 import {
@@ -47,17 +48,13 @@ export default function DriverPage() {
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const [orders, setOrders] = useState([]);
   const [availableOrders, setAvailableOrders] = useState([]);
-  const [finishedOrders, setFinishedOrders] = useState([]);
-  const [withdrawals, setWithdrawals] = useState([]);
-  const [adjustments, setAdjustments] = useState([]);
-  const [balance, setBalance] = useState(null);
-  const [pendingEarningsCount, setPendingEarningsCount] = useState(0);
-  const [totalWithdrawn, setTotalWithdrawn] = useState(0);
+  const { balances, balanceError, loadBalances: loadBalance } = useDriverBalances();
+  const ledger = balances[session.user.id];
+  const { withdrawals = [], adjustments = [], balance = null, pending_count: pendingEarningsCount = 0,
+    withdrawn: totalWithdrawn = 0 } = ledger || {};
   const [loading, setLoading] = useState(true);
-  const [withdrawNote, setWithdrawNote] = useState('');
   const [ordersError, setOrdersError] = useState('');
   const [availableOrdersError, setAvailableOrdersError] = useState('');
-  const [balanceError, setBalanceError] = useState('');
   const [dispatching, setDispatching] = useState(false);
   const [dispatchMessage, setDispatchMessage] = useState('');
   const [confirmingDelivery, setConfirmingDelivery] = useState(null);
@@ -67,7 +64,6 @@ export default function DriverPage() {
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const routeMetricsRequests = useRef({});
   const routeMetricsRequestId = useRef(0);
-  const balanceRequest = useRef(0);
   const ordersRequest = useRef(0);
   const availableOrdersRequest = useRef(0);
 
@@ -133,12 +129,7 @@ export default function DriverPage() {
 
   const loadOrders = useCallback(async () => {
     const requestId = ++ordersRequest.current;
-    const { data, error } = await supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .eq('driver_id', session.user.id)
-      .in('status', ['recebido', 'em_preparo', 'pronto', 'em_rota'])
-      .order('assigned_at', { ascending: true });
+    const { data, error } = await supabase.rpc('get_driver_orders');
     if (requestId !== ordersRequest.current) return;
     if (error) {
       console.error('Não foi possível carregar as entregas do entregador', error);
@@ -151,7 +142,7 @@ export default function DriverPage() {
     if (requestId !== ordersRequest.current) return;
     setOrders(data || []);
     setLoading(false);
-  }, [session, loadStoreRouteMetrics]);
+  }, [loadStoreRouteMetrics]);
 
   const loadAvailableOrders = useCallback(async () => {
     const requestId = ++availableOrdersRequest.current;
@@ -176,86 +167,19 @@ export default function DriverPage() {
     setAvailableOrders(loadedOrders);
   }, [loadStoreRouteMetrics]);
 
-  const loadFinishedOrders = useCallback(async () => {
-    const { data } = await supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .eq('driver_id', session.user.id)
-      .eq('status', 'entregue')
-      .order('delivered_at', { ascending: false })
-      .limit(30);
-    setFinishedOrders(data || []);
-  }, [session]);
-
-  const loadBalance = useCallback(async () => {
-    const requestId = ++balanceRequest.current;
-    const [{ data: hist, error: historyError }, { data: wdr, error: withdrawalsError }, { data: adj, error: adjustmentsError }] = await Promise.all([
-      supabase
-        .from('delivery_history')
-        .select('valor_entrega')
-        .eq('driver_id', session.user.id),
-      supabase
-        .from('withdrawals')
-        .select('valor')
-        .eq('driver_id', session.user.id),
-      supabase
-        .from('driver_balance_adjustments')
-        .select('id, amount, reason, created_at')
-        .eq('driver_id', session.user.id)
-        .order('created_at', { ascending: false })
-    ]);
-
-    if (requestId !== balanceRequest.current) return;
-    if (historyError || withdrawalsError || adjustmentsError) {
-      console.error('Não foi possível carregar o saldo do entregador', historyError || withdrawalsError || adjustmentsError);
-      setBalanceError('Não foi possível atualizar o saldo. Tente atualizar a página.');
-      return;
-    }
-
-    const withdrawn = (wdr || []).reduce((s, r) => s + Number(r.valor), 0);
-
-    setBalanceError('');
-    setTotalWithdrawn(withdrawn);
-    setAdjustments(adj || []);
-    setPendingEarningsCount((hist || []).filter(row => row.valor_entrega === null).length);
-    setBalance(calculateDriverBalance(hist || [], wdr || [], adj || []));
-  }, [session]);
-
-  const loadWithdrawals = useCallback(async () => {
-    const { data } = await supabase
-      .from('withdrawals')
-      .select('*')
-      .eq('driver_id', session.user.id)
-      .order('paid_at', { ascending: false })
-      .limit(20);
-    setWithdrawals(data || []);
-  }, [session]);
-
   useEffect(() => {
-    loadOrders();
     loadAvailableOrders();
-    loadBalance();
     const channel = supabase
       .channel('driver-orders')
       .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'orders' },
-        () => {
-          loadOrders();
-          loadAvailableOrders();
-          loadBalance();
-          if (tab === 'finalizadas') loadFinishedOrders();
-          if (tab === 'saque') loadWithdrawals();
-        }
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'driver_balance_adjustments', filter: `driver_id=eq.${session.user.id}` },
-        () => loadBalance()
+        { event: '*', schema: 'public', table: 'available_order_notifications' }, loadAvailableOrders
       )
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'driver_order_notifications', filter: `driver_id=eq.${session.user.id}` },
         () => {
           loadOrders();
           loadAvailableOrders();
+          loadBalance();
         }
       )
       .subscribe((status, error) => {
@@ -264,6 +188,7 @@ export default function DriverPage() {
         if (connected) {
           loadOrders();
           loadAvailableOrders();
+          loadBalance();
         }
         if (error || ['CHANNEL_ERROR', 'TIMED_OUT'].includes(status)) {
           console.error('Realtime de entregas indisponível; sincronização periódica continuará ativa', {
@@ -278,12 +203,7 @@ export default function DriverPage() {
       setRealtimeConnected(false);
       supabase.removeChannel(channel);
     };
-  }, [loadOrders, loadAvailableOrders, loadBalance, loadFinishedOrders, loadWithdrawals, session, tab]);
-
-  useEffect(() => {
-    if (tab === 'finalizadas') loadFinishedOrders();
-    if (tab === 'saque') loadWithdrawals();
-  }, [tab, loadFinishedOrders, loadWithdrawals]);
+  }, [loadOrders, loadAvailableOrders, loadBalance, session.user.id]);
 
   const hasPendingDispatch = orders.some(order =>
     order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
@@ -291,12 +211,15 @@ export default function DriverPage() {
 
   useEffect(() => {
     if (tab !== 'disponiveis') return undefined;
+    loadAvailableOrders();
     const intervalId = window.setInterval(loadAvailableOrders, 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadAvailableOrders]);
 
   useEffect(() => {
-    if (tab !== 'ativas' || (realtimeConnected && !hasPendingDispatch)) return undefined;
+    if (tab !== 'ativas') return undefined;
+    loadOrders();
+    if (realtimeConnected && !hasPendingDispatch) return undefined;
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
@@ -479,31 +402,7 @@ export default function DriverPage() {
 
         {/* aba: finalizadas */}
         {tab === 'finalizadas' && (
-          <div className="space-y-2">
-            {finishedOrders.length === 0 && (
-              <div className="mt-8 rounded-2xl border border-dashed border-gray-300 p-10 text-center">
-                <p className="text-sm text-gray-400">Nenhuma entrega finalizada ainda.</p>
-              </div>
-            )}
-            {finishedOrders.map(o => (
-              <div key={o.id} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-sm">{o.customer_name}</p>
-                    <p className="truncate text-xs text-gray-400">{o.street}, {o.street_number} — {o.neighborhood}</p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700">
-                    Entregue
-                  </span>
-                </div>
-                {o.delivered_at && (
-                  <p className="mt-1.5 text-xs text-gray-400">
-                    {new Date(o.delivered_at).toLocaleString('pt-BR')}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
+          <DriverRideHistory driverId={session.user.id} revision={ledger} />
         )}
 
         {/* aba: carteira / saque */}

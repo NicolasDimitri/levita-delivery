@@ -198,7 +198,7 @@ test('cronômetro do entregador atualiza as cores antes do despacho e conta o at
         renderer = TestRenderer.create(React.createElement(DeliveryCard, {
           order: {
             ...base, status: 'em_preparo',
-            subtotal: { createdAt: '2026-12-16T12:00:00Z' },
+            order_created_at: '2026-12-16T12:00:00Z',
             delivery_date_time: '2026-12-16T13:00:00Z'
           }
         }));

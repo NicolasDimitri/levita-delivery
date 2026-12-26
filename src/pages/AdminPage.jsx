@@ -6,13 +6,15 @@ import { useAuth } from '../context/AuthContext';
 import { TabBar, Button, EmptyState, Badge, ErrorMsg, Sheet, CurrencyInput, Input, ToggleGroup } from '../lib/ui';
 import { fmtBRL } from '../lib/constants';
 import { ordersForActiveColumn } from '../lib/activeOrders';
-import { calculateDriverBalance } from '../lib/driverBalance';
 import { getOrderDestinationCoordinates } from '../../lib/deliveryAddress.js';
 import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 import {
   getStoreRouteMetricsGraceDeadline,
   isStoreRouteMetricsPending
 } from '../../lib/storeRouteMetricsGrace.js';
+import { useDriverBalances } from '../lib/useDriverBalances';
+import DriverRideHistory from '../components/DriverRideHistory';
+import DriverPayment from '../components/DriverPayment';
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
@@ -54,12 +56,13 @@ export default function AdminPage() {
   const [todaySummary, setTodaySummary] = useState(null);
   const [summaryError, setSummaryError] = useState('');
   const [finalOrders, setFinalOrders] = useState([]);
-  const [drivers, setDrivers] = useState([]);
+  const [registrations, setRegistrations] = useState([]);
+  const drivers = registrations.filter(driver => driver.driver_approved);
+  const [approving, setApproving] = useState(null);
+  const [historyDriver, setHistoryDriver] = useState(null);
   const [driversLoaded, setDriversLoaded] = useState(false);
   const [driversError, setDriversError] = useState('');
-  const [driverBalances, setDriverBalances] = useState({});
-  const [driverAdjustments, setDriverAdjustments] = useState([]);
-  const [pendingEarnings, setPendingEarnings] = useState([]);
+  const { balances, loadBalances: loadDriverBalances, balanceError } = useDriverBalances();
   const [retryingEarnings, setRetryingEarnings] = useState(null);
   const [retryError, setRetryError] = useState('');
   const [adjustmentDriver, setAdjustmentDriver] = useState(null);
@@ -68,10 +71,8 @@ export default function AdminPage() {
   const [adjustmentReason, setAdjustmentReason] = useState('');
   const [adjustmentError, setAdjustmentError] = useState('');
   const [adjustmentSaving, setAdjustmentSaving] = useState(false);
-  const [loadingWithdraw, setLoadingWithdraw] = useState(null);
   const [copiedPixDriver, setCopiedPixDriver] = useState(null);
   const [withdrawError, setWithdrawError] = useState('');
-  const [balanceError, setBalanceError] = useState('');
   const [loading, setLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
   const [routeMetricsBackfillBusy, setRouteMetricsBackfillBusy] = useState(false);
@@ -82,7 +83,7 @@ export default function AdminPage() {
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const routeMetricsRequests = useRef({});
   const routeMetricsRequestId = useRef(0);
-  const balanceRequest = useRef(0);
+  const driversRequest = useRef(0);
   const summaryRequest = useRef(0);
   const ordersRequest = useRef(0);
   const finalOrdersRequest = useRef(0);
@@ -243,7 +244,11 @@ export default function AdminPage() {
   }, []);
 
   const loadDrivers = useCallback(async () => {
-    const { data, error } = await supabase.from('profiles').select('*').eq('role', 'driver');
+    const requestId = ++driversRequest.current;
+    const { data, error } = await supabase.from('profiles')
+      .select('id, name, phone, pix_key, driver_approved').eq('role', 'driver')
+      .order('driver_approved').order('name');
+    if (requestId !== driversRequest.current) return;
     if (error) {
       console.error('Não foi possível carregar os entregadores', error);
       setDriversError('Não foi possível carregar os entregadores.');
@@ -251,45 +256,29 @@ export default function AdminPage() {
       return;
     }
     setDriversError('');
-    setDrivers(data || []);
+    setRegistrations(data || []);
     setDriversLoaded(true);
   }, []);
 
-  const loadDriverBalances = useCallback(async () => {
-    if (!drivers.length) return;
-    const requestId = ++balanceRequest.current;
-    const ids = drivers.map(d => d.id);
-    const [{ data: hist, error: historyError }, { data: wdr, error: withdrawalsError }, { data: adjustments, error: adjustmentsError }] = await Promise.all([
-      supabase.from('delivery_history').select('id, driver_id, order_id, valor_entrega, route_error, orders(display_id)').in('driver_id', ids),
-      supabase.from('withdrawals').select('driver_id, valor').in('driver_id', ids),
-      supabase.from('driver_balance_adjustments').select('id, driver_id, amount, reason, created_at')
-        .in('driver_id', ids).order('created_at', { ascending: false }),
-    ]);
-    if (requestId !== balanceRequest.current) return;
-    if (historyError || withdrawalsError || adjustmentsError) {
-      console.error('Não foi possível carregar os saldos dos entregadores', historyError || withdrawalsError || adjustmentsError);
-      setBalanceError('Não foi possível atualizar os saldos dos entregadores.');
-      return;
+  async function approveDriver(id) {
+    setApproving(id);
+    setWithdrawError('');
+    try {
+      const { error } = await supabase.rpc('approve_driver', { p_driver_id: id });
+      if (error) throw error;
+    } catch (error) {
+      setWithdrawError(`Não foi possível confirmar a aprovação: ${error.message}`);
+    } finally {
+      await Promise.all([loadDrivers(), loadDriverBalances()]);
+      setApproving(null);
     }
-    const balances = {};
-    ids.forEach(id => {
-      balances[id] = calculateDriverBalance(
-        (hist || []).filter(row => row.driver_id === id),
-        (wdr || []).filter(row => row.driver_id === id),
-        (adjustments || []).filter(row => row.driver_id === id)
-      );
-    });
-    setBalanceError('');
-    setDriverBalances(balances);
-    setDriverAdjustments(adjustments || []);
-    setPendingEarnings((hist || []).filter(row => row.valor_entrega === null));
-  }, [drivers]);
+  }
 
   useEffect(() => { loadOrders(); loadDrivers(); loadTodaySummary(); }, [loadOrders, loadDrivers, loadTodaySummary]);
   useEffect(() => {
-    const intervalId = window.setInterval(loadTodaySummary, 60000);
+    const intervalId = window.setInterval(() => { loadTodaySummary(); loadDrivers(); }, 60000);
     return () => window.clearInterval(intervalId);
-  }, [loadTodaySummary]);
+  }, [loadTodaySummary, loadDrivers]);
   useEffect(() => { if (tab === 'finalizados') loadFinalOrders(); }, [tab, loadFinalOrders]);
   useEffect(() => { loadDriverBalances(); }, [loadDriverBalances]);
   useEffect(() => {
@@ -322,7 +311,6 @@ export default function AdminPage() {
     (storeRouteMetrics[order.id]?.key !== routeMetricsKey(order) ||
       !storeRouteMetrics[order.id]?.metrics)
   );
-
   useEffect(() => {
     if (tab !== 'ativos' ||
         (realtimeConnected && !hasPendingDispatch && !hasPendingInitialRouteMetrics)) return undefined;
@@ -351,14 +339,23 @@ export default function AdminPage() {
         loadOrders();
         loadTodaySummary();
         if (tab === 'finalizados') loadFinalOrders();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
+        loadDrivers();
         loadDriverBalances();
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, () => {
-        loadDriverBalances();
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, loadDriverBalances)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'withdrawals' }, loadDriverBalances)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_balance_adjustments' }, loadDriverBalances)
       .subscribe((status, error) => {
         const connected = status === 'SUBSCRIBED';
         setRealtimeConnected(connected);
+        if (connected) {
+          loadOrders();
+          loadDrivers();
+          loadDriverBalances();
+          if (tab === 'finalizados') loadFinalOrders();
+        }
         if (error || ['CHANNEL_ERROR', 'TIMED_OUT'].includes(status)) {
           console.error('Realtime de pedidos do administrador indisponível; atualização periódica continuará ativa', {
             status,
@@ -370,23 +367,7 @@ export default function AdminPage() {
       setRealtimeConnected(false);
       supabase.removeChannel(ch);
     };
-  }, [loadOrders, loadFinalOrders, loadDriverBalances, loadTodaySummary, tab]);
-
-  async function registerWithdrawal(driver) {
-    const balance = driverBalances[driver.id] || 0;
-    if (balanceError || balance <= 0) return;
-    setLoadingWithdraw(driver.id);
-    setWithdrawError('');
-    const { error } = await supabase.from('withdrawals').insert({
-      driver_id: driver.id,
-      valor: balance,
-      paid_at: new Date().toISOString(),
-      paid_by: profile.id,
-    });
-    setLoadingWithdraw(null);
-    if (error) { setWithdrawError(error.message); return; }
-    await loadDriverBalances();
-  }
+  }, [loadOrders, loadFinalOrders, loadDrivers, loadDriverBalances, loadTodaySummary, tab]);
 
   async function retryEarnings(item) {
     setRetryingEarnings(item.id);
@@ -396,7 +377,7 @@ export default function AdminPage() {
         body: { action: 'retry_route_earnings', orderId: item.order_id }
       });
     } catch (error) {
-      setRetryError(`Pedido ${item.orders?.display_id || item.order_id}: ${error.message}`);
+      setRetryError(`Pedido ${item.display_id || item.order_id}: ${error.message}`);
     } finally {
       await loadDriverBalances();
       setRetryingEarnings(null);
@@ -427,11 +408,10 @@ export default function AdminPage() {
     setAdjustmentSaving(true);
     setAdjustmentError('');
     try {
-      const { error } = await supabase.from('driver_balance_adjustments').insert({
-        driver_id: adjustmentDriver.id,
-        amount: adjustmentType === 'debit' ? -amount : amount,
-        reason: adjustmentReason.trim(),
-        created_by: profile.id,
+      const { error } = await supabase.rpc('adjust_driver_balance', {
+        p_driver_id: adjustmentDriver.id,
+        p_amount: adjustmentType === 'debit' ? -amount : amount,
+        p_reason: adjustmentReason.trim(),
       });
       if (error) {
         setAdjustmentError('Não foi possível confirmar o ajuste. Confira o histórico antes de tentar novamente: ' + error.message);
@@ -501,7 +481,7 @@ export default function AdminPage() {
             { label: 'Pedidos hoje', value: todaySummary ? todaySummary.count : '—' },
             { label: 'Ticket médio', value: todaySummary ? `R$ ${fmtBRL(todaySummary.count ? todaySummary.total / todaySummary.count : 0)}` : '—' },
             { label: 'Valor em vendas', value: todaySummary ? `R$ ${fmtBRL(todaySummary.total)}` : '—' },
-            { label: 'Repasses a pagar', value: !driversLoaded || balanceError || drivers.some(driver => driverBalances[driver.id] === undefined) ? '—' : `R$ ${fmtBRL(drivers.reduce((sum, driver) => sum + Math.max(0, driverBalances[driver.id]), 0))}` }
+            { label: 'Repasses a pagar', value: !driversLoaded || balanceError || drivers.some(driver => !balances[driver.id]) ? '—' : `R$ ${fmtBRL(drivers.reduce((sum, driver) => sum + Math.max(0, balances[driver.id].balance), 0))}` }
           ].map(metric => (
             <div key={metric.label} className="rounded-2xl border border-[#e4e1dc] bg-white p-4 shadow-sm">
               <p className="text-sm font-medium text-slate-500">{metric.label}</p>
@@ -512,7 +492,7 @@ export default function AdminPage() {
         {summaryError && <p role="alert" className="mb-3 text-sm text-red-600">{summaryError}</p>}
         {driversError && <p role="alert" className="mb-3 text-sm text-red-600">{driversError}</p>}
         {balanceError && tab !== 'entregadores' && <p role="alert" className="mb-3 text-sm text-red-600">{balanceError}</p>}
-        {pendingEarnings.length > 0 && tab !== 'entregadores' && <p className="mb-3 text-sm text-amber-700">Repasses pendentes de cálculo não estão incluídos no saldo.</p>}
+        {Object.values(balances).some(row => row.pending_count > 0) && tab !== 'entregadores' && <p className="mb-3 text-sm text-amber-700">Repasses pendentes de cálculo não estão incluídos no saldo.</p>}
         <div className="mb-5 hidden lg:block"><TabBar tabs={TABS} active={tab} onChange={setTab} variant="pills" /></div>
         {tab !== 'ativos' && <div className="mb-4 lg:hidden"><TabBar tabs={TABS} active={tab} onChange={setTab} variant="pills" /></div>}
         {/* ativos */}
@@ -610,12 +590,18 @@ export default function AdminPage() {
             <ErrorMsg message={withdrawError} />
             <ErrorMsg message={balanceError} />
             <ErrorMsg message={retryError} />
-            {drivers.length === 0 && <EmptyState message="Nenhum entregador cadastrado." />}
-            {drivers.map(driver => {
-              const balance = driverBalances[driver.id];
-              const adjustments = driverAdjustments.filter(item => item.driver_id === driver.id);
-              const pending = pendingEarnings.filter(item => item.driver_id === driver.id);
-              const isPaying = loadingWithdraw === driver.id;
+            {driversLoaded && registrations.length === 0 && <EmptyState message="Nenhum entregador cadastrado." />}
+            {registrations.map(driver => {
+              if (!driver.driver_approved) return (
+                <div key={driver.id} className="space-y-2 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+                  <p className="font-semibold">{driver.name}</p>
+                  <p className="text-xs text-gray-500">{driver.phone || 'Sem telefone'} · Aguardando aprovação</p>
+                  <Button variant="primary" disabled={Boolean(approving)} onClick={() => approveDriver(driver.id)}>
+                    {approving === driver.id ? 'Aprovando...' : 'Aprovar cadastro'}
+                  </Button>
+                </div>
+              );
+              const { balance, adjustments = [], pending = [] } = balances[driver.id] || {};
               return (
                 <div key={driver.id} className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm">
                   <div className="flex items-center justify-between gap-4">
@@ -635,7 +621,7 @@ export default function AdminPage() {
                       <p>{pending.length} repasse(s) pendente(s) não incluído(s) no saldo.</p>
                       {pending.map(item => (
                         <div key={item.id} className="mt-2">
-                          <p>Pedido {item.orders?.display_id || item.order_id}: {item.route_error || 'cálculo pendente'}</p>
+                          <p>Pedido {item.display_id || item.order_id}: {item.route_error || 'cálculo pendente'}</p>
                           <Button variant="secondary" onClick={() => retryEarnings(item)} disabled={Boolean(retryingEarnings)}>
                             {retryingEarnings === item.id ? 'Calculando...' : 'Tentar calcular novamente'}
                           </Button>
@@ -655,16 +641,8 @@ export default function AdminPage() {
                     >
                       {copiedPixDriver === driver.id ? 'PIX copiado!' : 'Copiar PIX'}
                     </Button>
-                    {balance > 0 && (
-                      <Button
-                        variant="success"
-                        className="min-w-[130px] flex-1"
-                        onClick={() => registerWithdrawal(driver)}
-                        disabled={isPaying || Boolean(balanceError)}
-                      >
-                        {isPaying ? 'Registrando...' : `Marcar R$ ${fmtBRL(balance)} como pago`}
-                      </Button>
-                    )}
+                    <DriverPayment adminId={profile.id} driverId={driver.id} balance={balance}
+                      disabled={Boolean(balanceError)} onChanged={loadDriverBalances} />
                   </div>
                   {balance === 0 && (
                     <p className="mt-2 text-center text-xs text-gray-400">Saldo zerado ✓</p>
@@ -672,6 +650,12 @@ export default function AdminPage() {
                   {balance < 0 && (
                     <p className="mt-2 text-center text-xs text-red-700">Saldo negativo será compensado por ganhos futuros.</p>
                   )}
+                  <button type="button" className="mt-3 text-sm font-medium text-brand-600"
+                    aria-expanded={historyDriver === driver.id}
+                    onClick={() => setHistoryDriver(historyDriver === driver.id ? null : driver.id)}>
+                    {historyDriver === driver.id ? 'Ocultar corridas' : 'Histórico de corridas'}
+                  </button>
+                  {historyDriver === driver.id && <DriverRideHistory driverId={driver.id} revision={balances[driver.id]} />}
                   {adjustments.length > 0 && (
                     <details className="mt-3 text-sm text-gray-600">
                       <summary className="cursor-pointer font-medium">Histórico de ajustes</summary>
