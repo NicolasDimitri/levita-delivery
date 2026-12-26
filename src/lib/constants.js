@@ -10,13 +10,6 @@ export const ORDER_STATUS = {
   cancelado:  { label: 'Cancelado',   color: 'red'    },
 };
 
-export const PAYMENT_BADGE = {
-  online:   { label: 'PAGO ONLINE',        bg: 'bg-green-600'  },
-  dinheiro: { label: 'RECEBER EM DINHEIRO', bg: 'bg-blue-600'  },
-  debito:   { label: 'RECEBER NO DÉBITO',   bg: 'bg-yellow-500' },
-  credito:  { label: 'RECEBER NO CRÉDITO',  bg: 'bg-red-600'   },
-};
-
 // ── Financeiro — Gastos ──────────────────────────────────────────────────
 export const EXPENSE_METHODS = [
   { value: 'nubank',       label: 'Nubank',       icon: '💳', color: 'purple' },
