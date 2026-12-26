@@ -4,8 +4,7 @@ import NavigationAppPicker from './NavigationAppPicker';
 import NavigationIcon from './NavigationIcon';
 
 export default function DriverMenu({
-  open, onClose, navigationApp, onSelectNavigationApp, returnToStoreUrl,
-  onRecalculate, recalculating, canRecalculate, distanceError, distanceUpdated, onSignOut
+  open, onClose, navigationApp, onSelectNavigationApp, returnToStoreUrl, onSignOut
 }) {
   const panel = useRef(null);
 
@@ -63,16 +62,6 @@ export default function DriverMenu({
             <NavigationIcon name="store" />
             Retornar à loja
           </a>
-          <div>
-            <button type="button" onClick={onRecalculate} disabled={!canRecalculate || recalculating}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-              <NavigationIcon name="recalculate" />
-              Recalcular distâncias
-            </button>
-            {!canRecalculate && <p className="px-3 pb-3 text-xs text-slate-500">Disponível para entregas em rota com coordenadas originais do iFood.</p>}
-            {distanceError && <p role="alert" className="px-3 pb-3 text-xs text-red-700">{distanceError}</p>}
-            {distanceUpdated && !distanceError && <p role="status" className="px-3 pb-3 text-xs text-green-700">Distâncias atualizadas.</p>}
-          </div>
           <button type="button" onClick={onSignOut}
             className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-red-600 hover:bg-red-50">
             <NavigationIcon name="logout" />

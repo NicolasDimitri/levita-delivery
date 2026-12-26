@@ -5,7 +5,6 @@ import { useAuth } from '../context/AuthContext';
 import DeliveryCard from '../components/DeliveryCard';
 import ConfirmDeliveryModal from '../components/ConfirmDeliveryModal';
 import AvailableOrderCard from '../components/AvailableOrderCard';
-import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import DriverMenu from '../components/DriverMenu';
 import NavigationIcon from '../components/NavigationIcon';
 import { useApi } from '../lib/useApi';
@@ -13,16 +12,17 @@ import { fmtBRL } from '../lib/constants';
 import { useDriverBalances } from '../lib/useDriverBalances';
 import DriverRideHistory from '../components/DriverRideHistory';
 import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
-import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey, hasCompleteRouteMetrics } from '../../lib/routeMetrics.js';
+import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey } from '../../lib/routeMetrics.js';
 import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
 import { getDispatchPaymentWarnings } from '../lib/dispatchPaymentWarnings';
 import {
-  buildGoogleMapsRouteBatches,
+  buildGoogleMapsDestinationUrl,
   buildWazeDestinationUrl,
   getGoogleMapsDestination,
   STORE_COORDINATES,
   STORE_RETURN_ADDRESS
 } from '../../lib/deliveryAddress';
+import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 
 const NAVIGATION_APP_STORAGE_KEY = 'delivery-navigation-app';
 
@@ -56,12 +56,6 @@ export default function DriverPage() {
   const [showDispatchWarning, setShowDispatchWarning] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [navigationApp, setNavigationApp] = useState(getPreferredNavigationApp);
-  const [routePlan, setRoutePlan] = useState(null);
-  const [routePlanning, setRoutePlanning] = useState(false);
-  const [routePlanError, setRoutePlanError] = useState('');
-  const [routeDistanceResult, setRouteDistanceResult] = useState(null);
-  const [recalculatingDistances, setRecalculatingDistances] = useState(false);
-  const [routeDistanceError, setRouteDistanceError] = useState('');
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
   const [availableRouteMetrics, setAvailableRouteMetrics] = useState({});
   const routeMetricsRequest = useRef(0);
@@ -83,9 +77,10 @@ export default function DriverPage() {
       });
       if (requestId !== requestRef.current) return;
       setMetrics(Object.fromEntries(
-        (response.metrics || []).map(metric => [metric.orderId, {
-          metric,
-          coordinateKey: getRouteMetricsCoordinateKey(ordersById.get(metric.orderId))
+        ids.map(id => [id, {
+          metric: (response.metrics || []).find(metric => metric.orderId === id),
+          fee: (response.fees || []).find(fee => fee.orderId === id),
+          coordinateKey: getRouteMetricsCoordinateKey(ordersById.get(id))
         }])
       ));
     } catch (error) {
@@ -194,33 +189,13 @@ export default function DriverPage() {
   ];
 
   const routeOrders = orders.filter((order) => order.status === 'em_rota');
-  const routeOrderKey = order => getRouteMetricsCoordinateKey(order);
-  const routeDistanceSignature = routeOrders.map(order => `${order.id}:${routeOrderKey(order)}`).join('|');
-  const planValid = routePlan && routeOrders.every(order => routePlan.keys[order.id] === routeOrderKey(order));
-  const orderedRouteOrders = planValid
-    ? [...routeOrders].sort((a, b) => routePlan.ids.indexOf(a.id) - routePlan.ids.indexOf(b.id))
-    : routeOrders;
   const readyOrdersToDispatch = orders.filter((order) =>
     order.status === 'pronto' && !order.ifood_dispatched_at && !order.ifood_dispatching_at
   );
   const ordersWaitingForReady = orders.filter((order) => ['recebido', 'em_preparo'].includes(order.status));
   const paymentWarnings = getDispatchPaymentWarnings(orders);
-  const routeStops = orderedRouteOrders.map((order) => ({
-    order,
-    ...getGoogleMapsDestination(order)
-  }));
-  const ordersWithoutCoordinates = routeStops.filter((stop) => !stop.destination).length;
-  const ordersWithoutIfoodCoordinates = routeOrders.filter(order => !getStoreToOrderDistance(order)).length;
-  const route = routeOrders.length === 0 || ordersWithoutCoordinates
-    ? { batches: [], failedIndex: -1 }
-    : buildGoogleMapsRouteBatches([
-      ...routeStops.map((stop) => stop.destination),
-      STORE_RETURN_ADDRESS
-    ]);
-  const showFixedActions = tab === 'ativas' && (
-    readyOrdersToDispatch.length > 0 ||
-    (navigationApp === 'google-maps' && routeOrders.length > 0)
-  );
+  const ordersWithoutCoordinates = routeOrders.filter((order) => !getGoogleMapsDestination(order).destination).length;
+  const showFixedActions = tab === 'ativas' && readyOrdersToDispatch.length > 0;
 
   function selectNavigationApp(app) {
     setNavigationApp(app);
@@ -228,47 +203,6 @@ export default function DriverPage() {
       window.localStorage.setItem(NAVIGATION_APP_STORAGE_KEY, app);
     } catch (error) {
       console.warn('Não foi possível salvar a preferência de aplicativo de navegação', error);
-    }
-  }
-
-  async function planRoute() {
-    setRoutePlanning(true);
-    setRoutePlanError('');
-    setRoutePlan(null);
-    try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'suggest_delivery_order', orderIds: routeOrders.map(order => order.id) }
-      });
-      setRoutePlan({
-        ids: response.groups[0].orderIds,
-        keys: Object.fromEntries(routeOrders.map(order => [order.id, routeOrderKey(order)])),
-        distance: response.groups[0].distance
-      });
-    } catch (error) {
-      setRoutePlanError(error.message);
-    } finally {
-      setRoutePlanning(false);
-    }
-  }
-
-  async function recalculateRouteDistances() {
-    const signature = routeDistanceSignature;
-    setRecalculatingDistances(true);
-    setRouteDistanceError('');
-    try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'recalculate_route_distances', orderIds: routeOrders.map(order => order.id) }
-      });
-      setRouteDistanceResult({
-        signature,
-        metrics: Object.fromEntries((response.metrics || [])
-          .filter(hasCompleteRouteMetrics)
-          .map(metric => [metric.orderId, metric]))
-      });
-    } catch (error) {
-      setRouteDistanceError(error.message);
-    } finally {
-      setRecalculatingDistances(false);
     }
   }
 
@@ -338,7 +272,6 @@ export default function DriverPage() {
       <div className={`mx-auto max-w-md px-4 pt-5 ${showFixedActions ? 'pb-48' : 'pb-8'}`}>
         {tab === 'disponiveis' && (
           <div className="space-y-3">
-            <DeliveryGroupSuggestions orders={availableOrders} />
             {availableOrdersError && (
               <p className="rounded-xl bg-red-50 p-3 text-sm text-red-600">{availableOrdersError}</p>
             )}
@@ -351,6 +284,7 @@ export default function DriverPage() {
                     key={order.id}
                     order={order}
                     metrics={getMatchingRouteMetrics(order, availableRouteMetrics[order.id])}
+                    fee={availableRouteMetrics[order.id]?.fee}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -374,37 +308,9 @@ export default function DriverPage() {
                 {dispatchMessage && (
                   <p className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{dispatchMessage}</p>
                 )}
-                {routeOrders.length > 0 && (
-                  <details className="rounded-xl border border-blue-100 bg-white p-3 text-xs">
-                    <summary className="cursor-pointer font-semibold text-blue-800">Planejamento da rota</summary>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {routeOrders.length > 1 && (
-                        <button type="button" onClick={planRoute}
-                          disabled={routePlanning || ordersWithoutIfoodCoordinates > 0}
-                          className="rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
-                          {routePlanning ? 'Calculando...' : 'Sugerir melhor ordem'}
-                        </button>
-                      )}
-                    </div>
-                    <p className="mt-2">O planejamento usa as coordenadas originais do iFood, mesmo quando a localização foi corrigida. As distâncias partem da última entrega concluída (ou da loja) e não alteram o repasse.</p>
-                    {routePlanError && <p className="text-red-700">{routePlanError}</p>}
-                    {routePlan && !planValid && <p className="text-amber-700">Os pedidos ou coordenadas mudaram. Calcule novamente.</p>}
-                    {planValid && <p className="font-semibold text-blue-800">Ordem sugerida: {orderedRouteOrders.map(order => `#${order.display_id || order.id.slice(0, 8)}`).join(' → ')}</p>}
-                  </details>
-                )}
                 {ordersWithoutCoordinates > 0 && (
                   <p className="mt-1 text-center text-xs text-red-600">
                     {ordersWithoutCoordinates} entrega(s) sem endereço de navegação válido. Avise o administrador.
-                  </p>
-                )}
-                {ordersWithoutIfoodCoordinates > 0 && (
-                  <p className="mt-1 text-center text-xs text-red-600">
-                    {ordersWithoutIfoodCoordinates} entrega(s) sem coordenadas originais do iFood; o recálculo e a ordem sugerida estão indisponíveis.
-                  </p>
-                )}
-                {route.failedIndex >= 0 && (
-                  <p className="mt-1 text-center text-xs text-red-600">
-                    Não foi possível criar a rota a partir da parada {route.failedIndex + 1}; confira as coordenadas.
                   </p>
                 )}
                 {ordersWaitingForReady.length > 0 && (
@@ -420,15 +326,13 @@ export default function DriverPage() {
               </div>
             )}
             <div className="space-y-3">
-              {[...orderedRouteOrders, ...orders.filter(order => order.status !== 'em_rota')].map(o => (
+              {[...routeOrders, ...orders.filter(order => order.status !== 'em_rota')].map(o => (
                 <DeliveryCard
                   key={o.id}
                   order={o}
                   navigationApp={navigationApp}
-                  metrics={routeDistanceResult?.signature === routeDistanceSignature &&
-                    hasCompleteRouteMetrics(routeDistanceResult.metrics?.[o.id])
-                    ? routeDistanceResult.metrics[o.id]
-                    : getMatchingRouteMetrics(o, storeRouteMetrics[o.id])}
+                  metrics={getMatchingRouteMetrics(o, storeRouteMetrics[o.id])}
+                  fee={storeRouteMetrics[o.id]?.fee}
                   onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}
@@ -510,34 +414,6 @@ export default function DriverPage() {
                 {dispatching ? 'Despachando pedidos...' : 'Despachar pedidos prontos'}
               </button>
             )}
-            {navigationApp === 'google-maps' && routeOrders.length > 0 && (
-              route.batches.length > 0 && route.failedIndex < 0 && ordersWithoutCoordinates === 0
-                ? route.batches.map((batch, index) => (
-                    <a
-                      key={`${index}-${batch.url}`}
-                      href={batch.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block w-full rounded-lg bg-blue-600 py-3 text-center text-sm font-semibold text-white hover:bg-blue-700"
-                    >
-                      Iniciar rota
-                      {route.batches.length > 1 ? ` (${index + 1}/${route.batches.length})` : ''}
-                      {batch.stops.some(stop => stop !== STORE_RETURN_ADDRESS)
-                        ? ` · ${batch.stops.filter(stop => stop !== STORE_RETURN_ADDRESS).length} parada(s)`
-                        : ' · Retorno à loja'}
-                      {' '}· Google Maps
-                    </a>
-                  ))
-                : (
-                    <button
-                      type="button"
-                      disabled
-                      className="w-full rounded-lg bg-gray-300 py-3 text-sm font-semibold text-gray-600"
-                    >
-                      Rota indisponível: verifique as coordenadas
-                    </button>
-                  )
-            )}
           </div>
         </div>
       )}
@@ -571,12 +447,7 @@ export default function DriverPage() {
         onSelectNavigationApp={selectNavigationApp}
         returnToStoreUrl={navigationApp === 'waze'
           ? buildWazeDestinationUrl(`${STORE_COORDINATES[1]},${STORE_COORDINATES[0]}`)
-          : buildGoogleMapsRouteBatches([STORE_RETURN_ADDRESS]).batches[0].url}
-        onRecalculate={recalculateRouteDistances}
-        recalculating={recalculatingDistances}
-        canRecalculate={routeOrders.length > 0 && ordersWithoutIfoodCoordinates === 0}
-        distanceError={routeDistanceError}
-        distanceUpdated={Boolean(routeDistanceResult && routeDistanceResult.signature === routeDistanceSignature && !recalculatingDistances)}
+          : buildGoogleMapsDestinationUrl(STORE_RETURN_ADDRESS)}
         onSignOut={signOut}
       />
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(4.5rem+env(safe-area-inset-bottom))] justify-around border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]" aria-label="Navegação das entregas">

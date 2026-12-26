@@ -3,7 +3,6 @@ const paths = {
   inventory: <><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2ZM3 6.5l9 4.5 9-4.5M12 11v11" /></>,
   chat: <path d="M4 4h16v13H9l-5 4V4Z" />,
   store: <><path d="M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6" /></>,
-  recalculate: <><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5 9a7 7 0 0 1 12-2l3 5M4 12l3 5a7 7 0 0 0 12-2" /></>,
   logout: <><path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" /></>,
   finance: <><path d="M3 21h18M6 17v-6M12 17V4M18 17V8" /></>,
   more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,

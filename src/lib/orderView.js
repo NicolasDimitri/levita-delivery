@@ -1,3 +1,5 @@
+import { isOwnDelivery } from '../../lib/orderFulfillment.js';
+
 export const ACTIVE_STATUSES = ['recebido', 'em_preparo', 'pronto', 'em_rota'];
 const ACCEPT_WINDOW_MS = 8 * 60 * 1000;
 
@@ -60,4 +62,39 @@ export function paymentInfo(order) {
 
 export function countItems(order) {
   return (order.order_items || []).reduce((total, item) => total + Number(item.quantity || 0), 0);
+}
+
+export const FULFILLMENT_LABELS = {
+  pickup: 'Retirada no balcão',
+  external: 'Entrega pelo iFood'
+};
+
+export function fulfillmentLabel(order) {
+  return isOwnDelivery(order) ? null : (FULFILLMENT_LABELS[order.fulfillment_type] || 'Sem entrega própria');
+}
+
+// Valor a cobrar do cliente na entrega. Fonte única para admin e entregador:
+// usa payment_raw.pending quando informado (inclusive 0 ou pagamento parcial);
+// sem esse dado, pedido online não cobra nada e os demais cobram o total
+// (null quando nem o total é conhecido).
+export function getAmountToCollect(order) {
+  const rawPending = order?.payment_raw?.pending;
+  if (rawPending !== null && rawPending !== undefined && rawPending !== '') {
+    const pending = Number(rawPending);
+    if (Number.isFinite(pending) && pending >= 0) return pending;
+  }
+  if (order?.payment_category === 'online') return 0;
+  const total = Number(order?.total_value);
+  return order?.total_value !== null && order?.total_value !== undefined && Number.isFinite(total) ? total : null;
+}
+
+// Repasse do entregador: valor registrado no histórico ou estimado pela métrica
+// shortest salva. Sem um dos dois, fica pendente — nunca inventa valor.
+export function describeDeliveryFee(order, fee) {
+  if (!isOwnDelivery(order) || fee === undefined) return null;
+  const amount = Number(fee?.amount);
+  if (fee && Number.isFinite(amount)) {
+    return { pending: false, amount, label: fee.source === 'history' ? 'registrado' : 'estimado' };
+  }
+  return { pending: true };
 }

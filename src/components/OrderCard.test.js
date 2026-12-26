@@ -110,6 +110,31 @@ test('entregador vê distância e tempo juntos no card da entrega', async () => 
   });
 });
 
+test('retirada e entrega iFood ficam identificadas sem ações de entrega; repasse aparece sem inventar valor', async () => {
+  await withModules(({ OrderCard, DeliveryCard }) => {
+    const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));
+    const pickup = render(OrderCard, { order: { ...base, status: 'pronto', fulfillment_type: 'pickup' } });
+    assert.match(pickup, /Retirada no balcão/);
+    assert.doesNotMatch(pickup, /Aguardando entregador|Direção indisponível|Bairro não informado|Repasse/);
+    const external = render(OrderCard, { order: { ...base, status: 'pronto', fulfillment_type: 'external' } });
+    assert.match(external, /Entrega pelo iFood/);
+    assert.doesNotMatch(external, /Aguardando entregador/);
+
+    const delivery = { ...base, status: 'pronto', fulfillment_type: 'delivery' };
+    assert.match(render(OrderCard, { order: delivery, fee: { amount: 7, source: 'history' } }), /Repasse da entrega: <strong>7,00<\/strong>.*registrado/);
+    assert.match(render(OrderCard, { order: delivery, fee: null }), /Repasse da entrega: pendente/);
+    assert.doesNotMatch(render(OrderCard, { order: delivery }), /Repasse/);
+
+    const card = render(DeliveryCard, {
+      order: { ...delivery, status: 'em_rota', payment_category: 'dinheiro', total_value: 50, payment_raw: { pending: 0 }, latitude: -7.2, longitude: -35.8 },
+      navigationApp: 'google-maps', fee: { amount: 6, source: 'estimate' }
+    });
+    assert.match(card, /NADA A COBRAR/);
+    assert.match(card, /estimado/);
+    assert.match(card, /google\.com\/maps\/dir\/\?api=1&amp;destination=-7\.2%2C-35\.8/);
+  });
+});
+
 test('atribuir entregador envia pedido autenticado e mostra erro sem fechar o seletor', async () => {
   await withModules(async ({ OrderDetails, DriverOption, supabase }) => {
     const previousDocument = globalThis.document;

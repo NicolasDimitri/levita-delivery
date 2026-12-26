@@ -6,8 +6,9 @@ import DirectionBadge from './DirectionBadge';
 import { BADGE_TONES, getTimeBadge } from '../lib/orderView';
 import { useNow } from '../lib/useNow';
 import DriverOrderDetails from './DriverOrderDetails';
+import DeliveryFee from './DeliveryFee';
 
-export default function AvailableOrderCard({ order, metrics, onAccepted }) {
+export default function AvailableOrderCard({ order, metrics, fee, onAccepted }) {
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -60,6 +61,7 @@ export default function AvailableOrderCard({ order, metrics, onAccepted }) {
       </div>
 
       <DirectionBadge order={order} metrics={metrics} horizontal />
+      <DeliveryFee order={order} fee={fee} />
 
       <ErrorMsg message={error} />
       <Button

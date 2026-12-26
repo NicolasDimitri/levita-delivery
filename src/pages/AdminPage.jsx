@@ -13,7 +13,6 @@ import { useApi } from '../lib/useApi';
 import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey } from '../../lib/routeMetrics.js';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
-import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import DeliverySupportToggle from '../components/DeliverySupportToggle';
 import IfoodChatWidget from '../components/IfoodChatWidget';
 import NavigationIcon from '../components/NavigationIcon';
@@ -88,10 +87,11 @@ export default function AdminPage() {
       });
       if (requestId !== requestRef.current) return;
       setMetrics(Object.fromEntries(
-        (response.metrics || []).map(metric => {
-          const order = ordersToMeasure.find(item => item.id === metric.orderId);
-          return [metric.orderId, {
-            metric,
+        ids.map(id => {
+          const order = ordersToMeasure.find(item => item.id === id);
+          return [id, {
+            metric: (response.metrics || []).find(metric => metric.orderId === id),
+            fee: (response.fees || []).find(fee => fee.orderId === id),
             coordinateKey: order ? getRouteMetricsCoordinateKey(order) : null
           }];
         })
@@ -407,11 +407,6 @@ export default function AdminPage() {
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
             )}
-            <DeliveryGroupSuggestions orders={orders.filter(order =>
-              !order.driver_id && !order.ifood_dispatching_at &&
-              ((['recebido', 'em_preparo', 'pronto'].includes(order.status) && !order.ifood_dispatched_at) ||
-               (order.status === 'em_rota' && order.ifood_dispatched_at))
-            )} />
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
               : <div className="grid items-start gap-4 lg:grid-cols-4">
@@ -427,7 +422,7 @@ export default function AdminPage() {
                         : <div className="space-y-3">
                             {colOrders.map(o => {
                               const metrics = getMatchingRouteMetrics(o, storeRouteMetrics[o.id]);
-                              return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} onChanged={loadOrders} onOpen={setOpenOrderId} />;
+                              return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} fee={storeRouteMetrics[o.id]?.fee} onChanged={loadOrders} onOpen={setOpenOrderId} />;
                             })}
                           </div>
                       }
@@ -448,7 +443,7 @@ export default function AdminPage() {
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {finalOrders.map(o => {
                   const metrics = getMatchingRouteMetrics(o, finalStoreRouteMetrics[o.id]);
-                  return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
+                  return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} fee={finalStoreRouteMetrics[o.id]?.fee} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
                 })}
               </div>}
           </>
@@ -583,7 +578,8 @@ export default function AdminPage() {
         const detailOrder = openOrderId && (orders.find(o => o.id === openOrderId) || finalOrders.find(o => o.id === openOrderId));
         if (!detailOrder) return null;
         return <OrderDetails order={detailOrder} drivers={drivers}
-          metrics={getMatchingRouteMetrics(detailOrder, storeRouteMetrics[detailOrder.id])}
+          metrics={getMatchingRouteMetrics(detailOrder, storeRouteMetrics[detailOrder.id] || finalStoreRouteMetrics[detailOrder.id])}
+          fee={(storeRouteMetrics[detailOrder.id] || finalStoreRouteMetrics[detailOrder.id])?.fee}
           onClose={() => setOpenOrderId(null)}
           onChanged={detailOrder.status === 'entregue' || detailOrder.status === 'cancelado' ? loadFinalOrders : loadOrders} />;
       })()}

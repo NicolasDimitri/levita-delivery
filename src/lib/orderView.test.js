@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getPredictionTone, getTimeBadge } from './orderView.js';
+import { describeDeliveryFee, getAmountToCollect, getPredictionTone, getTimeBadge } from './orderView.js';
+
+test('valor a cobrar usa pending (inclusive 0 e parcial) e recorre ao total só sem pending', () => {
+  assert.equal(getAmountToCollect({ payment_category: 'dinheiro', total_value: 50, payment_raw: { pending: 0 } }), 0);
+  assert.equal(getAmountToCollect({ payment_category: 'credito', total_value: 50, payment_raw: { pending: '20.5' } }), 20.5);
+  assert.equal(getAmountToCollect({ payment_category: 'online', total_value: 50, payment_raw: { pending: 12 } }), 12);
+  assert.equal(getAmountToCollect({ payment_category: 'online', total_value: 50 }), 0);
+  assert.equal(getAmountToCollect({ payment_category: 'dinheiro', total_value: '50', payment_raw: { pending: null } }), 50);
+  assert.equal(getAmountToCollect({ payment_category: 'dinheiro', total_value: 50, payment_raw: { pending: -1 } }), 50);
+  assert.equal(getAmountToCollect({ payment_category: 'dinheiro' }), null);
+});
+
+test('repasse mostra valor registrado ou estimado e nunca inventa valor', () => {
+  const order = { fulfillment_type: 'delivery' };
+  assert.deepEqual(describeDeliveryFee(order, { amount: 7, source: 'history' }), { pending: false, amount: 7, label: 'registrado' });
+  assert.deepEqual(describeDeliveryFee(order, { amount: 6, source: 'estimate' }), { pending: false, amount: 6, label: 'estimado' });
+  assert.deepEqual(describeDeliveryFee(order, null), { pending: true });
+  assert.equal(describeDeliveryFee(order, undefined), null);
+  assert.equal(describeDeliveryFee({ fulfillment_type: 'pickup' }, { amount: 7 }), null);
+});
 
 test('previsão muda de cor nos limites de 50% e 25% e mantém vermelho no atraso', () => {
   const start = '2026-12-16T12:00:00Z';
