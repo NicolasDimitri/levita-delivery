@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { verifyDeliveryCode } from '../../lib/ifood.js';
@@ -5,7 +6,20 @@ import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
 import { checkDeliveryTokenConfiguration, openDeliveryToken, sealDeliveryToken } from '../../lib/deliveryConfirmationToken.js';
 import { finalizeDelivery, publicProgress, readDeliveryProgress } from '../../lib/deliveryConfirmationFinalizer.js';
 
-const ORDER_FIELDS = 'id, status, driver_id, ifood_order_id, ifood_customer_id, latitude, longitude, route_latitude, route_longitude, delivery_confirmation_progress(state, driver_id)';
+const ORDER_FIELDS = 'id, status, driver_id, fulfillment_type, ifood_order_id, ifood_customer_id, latitude, longitude, route_latitude, route_longitude, delivery_verification_driver_id, delivery_verification_until, delivery_confirmation_progress(state, driver_id)';
+const VERIFICATION_RESERVATION_SECONDS = 60;
+
+function verificationInProgress(order) {
+  return Boolean(order.delivery_verification_until) && Date.parse(order.delivery_verification_until) > Date.now();
+}
+
+const CLAIM_ERRORS = {
+  busy: [409, 'Já existe uma verificação deste pedido em andamento. Aguarde alguns segundos e consulte a situação.'],
+  driver_changed: [409, 'O entregador responsável pelo pedido mudou'],
+  invalid_status: [409, 'A entrega só pode ser confirmada depois do despacho'],
+  not_delivery: [409, 'Pedidos de retirada ou com entrega do iFood não são confirmados pelo entregador'],
+  not_found: [404, 'Pedido não encontrado']
+};
 
 export function createVerifyDeliveryHandler({
   db,
@@ -59,7 +73,13 @@ export function createVerifyDeliveryHandler({
 
     if (action === 'status') {
       try {
-        return res.status(200).json(publicProgress(await readDeliveryProgress(db, order.id)));
+        const progress = publicProgress(await readDeliveryProgress(db, order.id));
+        if (progress.state === 'not_found') {
+          // Sem comprovante: o webhook CON pode ter concluído, ou uma verificação incerta ainda está reservada.
+          if (order.status === 'entregue') return res.status(200).json({ state: 'complete' });
+          if (verificationInProgress(order)) return res.status(200).json({ state: 'verifying' });
+        }
+        return res.status(200).json(progress);
       } catch (error) {
         console.error('=== [VERIFY-DELIVERY] falha ao consultar progresso ===', { orderId, error: error.code });
         return res.status(500).json({ error: 'Não foi possível consultar a confirmação' });
@@ -115,17 +135,47 @@ export function createVerifyDeliveryHandler({
       return res.status(400).json({ error: 'Código não informado' });
     }
 
+    // Reserva curta e persistente na linha do pedido: impede reatribuir durante a chamada ao iFood.
+    const verificationToken = randomUUID();
+    const { data: claim, error: claimError } = await db.rpc('claim_delivery_verification', {
+      p_order_id: order.id,
+      p_driver_id: order.driver_id,
+      p_token: verificationToken,
+      p_seconds: VERIFICATION_RESERVATION_SECONDS
+    });
+    if (claimError) {
+      console.error('=== [VERIFY-DELIVERY] falha ao reservar verificação ===', { orderId, error: claimError.code || null });
+      return res.status(503).json({ error: 'Não foi possível iniciar a verificação. Tente novamente.' });
+    }
+    if (claim === 'confirmed') {
+      return res.status(200).json({ valid: true, state: publicProgress(await readDeliveryProgress(db, order.id)).state });
+    }
+    if (claim !== 'claimed') {
+      const [status, message] = CLAIM_ERRORS[claim] || [409, 'Não foi possível verificar este pedido agora'];
+      return res.status(status).json({ error: message, ...(claim === 'busy' ? { state: 'verifying' } : {}) });
+    }
+
     let result;
     try {
       result = await verifyCode(order.ifood_order_id, codeToUse);
     } catch (error) {
+      // Resultado incerto: a reserva expira sozinha; nada é reenviado automaticamente.
       console.error('=== [VERIFY-DELIVERY] resultado do iFood indisponível ===', { orderId });
-      return res.status(502).json({ error: 'Não foi possível confirmar o resultado no iFood. Consulte o estado antes de tentar novamente.', uncertain: true });
+      return res.status(502).json({ error: 'Não foi possível confirmar o resultado no iFood. Consulte a situação antes de tentar novamente.', uncertain: true });
     }
-    if (result?.valid === false) return res.status(200).json({ valid: false });
+    if (result?.valid === false) {
+      const { error: releaseError } = await db.rpc('release_delivery_verification', {
+        p_order_id: order.id,
+        p_token: verificationToken
+      });
+      if (releaseError) {
+        console.error('=== [VERIFY-DELIVERY] falha ao liberar reserva ===', { orderId, error: releaseError.code || null });
+      }
+      return res.status(200).json({ valid: false });
+    }
     if (result?.valid !== true) {
       console.error('=== [VERIFY-DELIVERY] resposta inesperada do iFood ===', { orderId });
-      return res.status(502).json({ error: 'Não foi possível determinar o resultado no iFood. Consulte o estado antes de tentar novamente.', uncertain: true });
+      return res.status(502).json({ error: 'Não foi possível determinar o resultado no iFood. Consulte a situação antes de tentar novamente.', uncertain: true });
     }
 
     const confirmedAt = new Date().toISOString();
@@ -143,6 +193,27 @@ export function createVerifyDeliveryHandler({
     } catch (error) {
       console.error('=== [VERIFY-DELIVERY] falha ao gerar comprovante após confirmação ===', { orderId });
       return res.status(503).json({ error: 'iFood confirmou o código, mas não foi possível registrar a confirmação. Contate o suporte.', uncertain: true });
+    }
+
+    // Grava o comprovante na mesma linha bloqueada, somente se a reserva ainda é deste entregador.
+    const { data: recorded, error: recordError } = await db.rpc('record_delivery_verification_receipt', {
+      p_order_id: order.id,
+      p_token: verificationToken,
+      p_driver_id: order.driver_id,
+      p_receipt: receiptToken,
+      p_confirmed_at: confirmedAt
+    });
+    if (recordError) {
+      // A reserva continua valendo até expirar; o comprovante permite finalizar sem reenviar o código.
+      console.error('=== [VERIFY-DELIVERY] falha ao gravar comprovante ===', { orderId, error: recordError.code || null });
+      return res.status(200).json({ valid: true, state: 'running', receipt: receiptToken, recorded: false });
+    }
+    if (recorded === 'driver_changed' || recorded === 'not_found') {
+      console.error('=== [VERIFY-DELIVERY] reserva perdida após aceite do iFood ===', { orderId, recorded });
+      return res.status(409).json({
+        error: 'O iFood aceitou o código, mas o entregador do pedido mudou durante a verificação. O repasse não foi atribuído automaticamente; contate o suporte.',
+        accepted: true
+      });
     }
 
     res.status(200).json({ valid: true, state: 'running', receipt: receiptToken });
