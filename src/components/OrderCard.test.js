@@ -408,7 +408,7 @@ test('detalhes avisam coordenadas ausentes só em pedidos ativos e permitem alte
   });
 });
 
-test('backfill manual fica oculto durante os primeiros 60 segundos e aparece para pedido antigo', async () => {
+test('detalhes não oferecem cálculo manual de métricas para pedidos novos ou antigos', async () => {
   await withModules(({ OrderDetails }) => {
     const render = order => renderToStaticMarkup(React.createElement(OrderDetails, {
       order, drivers: [], onClose() {}
@@ -417,10 +417,10 @@ test('backfill manual fica oculto durante os primeiros 60 segundos e aparece par
       ...base, status: 'pronto', latitude: -7.2, longitude: -35.8,
       created_at: new Date(Date.now() - 30_000).toISOString()
     };
-    assert.doesNotMatch(render(order), /Calcular métricas ausentes/);
-    assert.match(render({
+    assert.doesNotMatch(render(order), /Calcular métricas|Calculando métricas/);
+    assert.doesNotMatch(render({
       ...order, created_at: new Date(Date.now() - 61_000).toISOString()
-    }), /Calcular métricas ausentes/);
+    }), /Calcular métricas|Calculando métricas/);
   });
 });
 

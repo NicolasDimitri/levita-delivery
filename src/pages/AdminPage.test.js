@@ -32,7 +32,6 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
     let metricsSaved = false;
     let activeOrders = [order];
     const metricRequests = [];
-    let backfillCalls = 0;
     let approved = false;
     let balance = 25.75;
     const paymentAttempts = [];
@@ -51,11 +50,6 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
     };
     globalThis.fetch = async (_url, options) => {
       const body = JSON.parse(options.body);
-      if (body.action === 'backfill_store_metrics') {
-        backfillCalls++;
-        metricsSaved = true;
-        return Response.json({ metrics: body.orderIds.map(orderId => ({ orderId })) });
-      }
       assert.equal(body.action, 'get_store_metrics');
       routeReads++;
       metricRequests.push(body.orderIds);
@@ -146,10 +140,7 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
       order.created_at = new Date(Date.now() - 120000).toISOString();
       metricsSaved = false;
       await act(async () => refresh.callback());
-      assert.match(output(), /pedido\(s\) antigo\(s\) sem métricas/);
-      await act(async () => button('Calcular métricas antigas').props.onClick());
-      assert.equal(backfillCalls, 1);
-      assert.doesNotMatch(output(), /pedido\(s\) antigo\(s\) sem métricas/);
+      assert.doesNotMatch(output(), /pedido\(s\) antigo\(s\) sem métricas|Calcular métricas|Calculando métricas/);
       activeOrders = Array.from({ length: 101 }, (_, index) => ({ ...order, id: `order-${index}` }));
       metricRequests.length = 0;
       await act(async () => refresh.callback());
