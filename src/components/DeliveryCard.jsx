@@ -2,13 +2,15 @@
 import { useRef, useState } from 'react';
 import PaymentBadge from './PaymentBadge';
 import CountdownTimer from './CountdownTimer';
-import { buildWazeDestinationUrl, getGoogleMapsDestination, getOrderCopyAddress } from '../../lib/deliveryAddress';
+import { buildGoogleMapsDestinationUrl, buildWazeDestinationUrl, getGoogleMapsDestination, getOrderCopyAddress } from '../../lib/deliveryAddress';
+import { getAmountToCollect } from '../lib/orderView';
 import CallCustomer from './CallCustomer';
+import DeliveryFee from './DeliveryFee';
 import DirectionBadge from './DirectionBadge';
 import DriverOrderDetails from './DriverOrderDetails';
 
 export default function DeliveryCard({
-  order, navigationApp, onConfirmDelivery, metrics,
+  order, navigationApp, onConfirmDelivery, metrics, fee,
   hasStoredCode = false, storedCodeCredential = null
 }) {
   const [copied, setCopied] = useState(false);
@@ -44,14 +46,13 @@ export default function DeliveryCard({
     }
   }
 
-  // pendingValue: valor a cobrar na entrega, quando não é pago online
-  const pendingValue =
-    order.payment_category !== 'online' ? Number(order.payment_raw?.pending ?? order.total_value) : null;
+  // Valor a cobrar na entrega: mesma regra do painel do administrador.
+  const amountToCollect = getAmountToCollect(order);
   const cashPayment = order.payment_raw?.methods?.find(
     (method) => method.type === 'OFFLINE' && method.method === 'CASH'
   );
   const cashChangeFor = Number(cashPayment?.cash?.changeFor);
-  const cashChange = cashChangeFor - pendingValue;
+  const cashChange = cashChangeFor - amountToCollect;
   const hasCashChangeFor = order.payment_category === 'dinheiro' &&
     Number.isFinite(cashChangeFor) &&
     cashChangeFor > 0;
@@ -102,8 +103,9 @@ export default function DeliveryCard({
         {order.delivery_date_time && Number.isFinite(new Date(order.delivery_date_time).getTime())
           ? <CountdownTimer target={order.delivery_date_time} start={order.subtotal?.createdAt} label="Previsão de entrega" size="lg" />
           : <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 text-sm text-gray-600">Previsão indisponível</p>}
-        <PaymentBadge category={order.payment_category} value={pendingValue} />
+        <PaymentBadge category={order.payment_category} value={amountToCollect} />
       </div>
+      <DeliveryFee order={order} fee={fee} className="mb-3" />
       <div className="mb-3">
         {hasCashChangeFor && (
           <div className="mt-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-center text-sm text-blue-900">
@@ -117,28 +119,28 @@ export default function DeliveryCard({
 
       {order.status === 'em_rota' && (
         <div className="relative z-10 space-y-2">
-          {navigationApp === 'waze' && (
-            destination
-              ? (
-                  <a
-                    href={buildWazeDestinationUrl(destination)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block w-full rounded-lg bg-blue-600 py-2 text-center text-sm font-semibold text-white hover:bg-blue-700"
-                  >
-                    Iniciar rota
-                  </a>
-                )
-              : (
-                  <button
-                    type="button"
-                    disabled
-                    className="w-full rounded-lg bg-gray-300 py-2 text-sm font-semibold text-gray-600"
-                  >
-                    Iniciar rota
-                  </button>
-                )
-          )}
+          {destination
+            ? (
+                <a
+                  href={navigationApp === 'waze'
+                    ? buildWazeDestinationUrl(destination)
+                    : buildGoogleMapsDestinationUrl(destination)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block w-full rounded-lg bg-blue-600 py-2 text-center text-sm font-semibold text-white hover:bg-blue-700"
+                >
+                  Iniciar rota · {navigationApp === 'waze' ? 'Waze' : 'Google Maps'}
+                </a>
+              )
+            : (
+                <button
+                  type="button"
+                  disabled
+                  className="w-full rounded-lg bg-gray-300 py-2 text-sm font-semibold text-gray-600"
+                >
+                  Iniciar rota
+                </button>
+              )}
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={handleCopyAddress} disabled={!copyAddress}
               className="rounded-lg border border-gray-300 px-2 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60">

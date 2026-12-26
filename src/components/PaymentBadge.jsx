@@ -10,13 +10,15 @@ const STYLES = {
 
 export default function PaymentBadge({ category, value }) {
   const style = STYLES[category] || STYLES.online;
+  const collect = typeof value === 'number' && value > 0;
 
   return (
-    <div className={`${style.bg} rounded-lg px-3 py-3`}>
-      <p className="text-xs font-medium tracking-wide">{category === 'online' ? 'PAGAMENTO' : 'COBRAR NA ENTREGA'}</p>
+    <div className={`${collect || category !== 'online' && typeof value !== 'number' ? style.bg : STYLES.online.bg} rounded-lg px-3 py-3`}>
+      <p className="text-xs font-medium tracking-wide">{collect ? 'COBRAR NA ENTREGA' : 'PAGAMENTO'}</p>
       <p className="text-base font-bold leading-tight">
-        {category !== 'online' && typeof value === 'number' && <>R$ {value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · </>}
-        {style.label}
+      {collect
+        ? <>R$ {value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {style.label}</>
+        : category === 'online' ? style.label : 'NADA A COBRAR'}
       </p>
     </div>
   );

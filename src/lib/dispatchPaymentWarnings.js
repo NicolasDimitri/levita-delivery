@@ -1,9 +1,11 @@
+import { getAmountToCollect } from './orderView.js';
+
 export function getDispatchPaymentWarnings(orders) {
   const cash = [];
   const card = [];
   for (const order of orders) {
-    const pending = order.payment_raw?.pending;
-    if (pending != null && Number.isFinite(Number(pending)) && Number(pending) <= 0) continue;
+    const amountToCollect = getAmountToCollect(order);
+    if (amountToCollect !== null && amountToCollect <= 0) continue;
 
     const methods = Array.isArray(order.payment_raw?.methods) ? order.payment_raw.methods : [];
     const offlineMethods = methods

@@ -8,6 +8,7 @@ import { fmtBRL } from '../lib/constants';
 import { ordersForActiveColumn } from '../lib/activeOrders';
 import { calculateDriverBalance } from '../lib/driverBalance';
 import { getOrderDestinationCoordinates } from '../../lib/deliveryAddress.js';
+import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 import {
   getStoreRouteMetricsGraceDeadline,
   isStoreRouteMetricsPending
@@ -15,7 +16,6 @@ import {
 import { useApi } from '../lib/useApi';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
-import DeliveryGroupSuggestions from '../components/DeliveryGroupSuggestions';
 import DeliverySupportToggle from '../components/DeliverySupportToggle';
 import IfoodChatWidget from '../components/IfoodChatWidget';
 import NavigationIcon from '../components/NavigationIcon';
@@ -36,6 +36,7 @@ const TABS = [
 const ORDER_SELECT = '*, cliente:clientes(problematic, motivo_problematico), order_items(*, order_item_additions(*)), order_driver_acceptances(id, driver_name, accepted_at, assignment_type)';
 
 function routeMetricsKey(order) {
+  if (!isOwnDelivery(order)) return null;
   const coordinates = getOrderDestinationCoordinates(order);
   return coordinates ? `${coordinates.latitude}:${coordinates.longitude}` : null;
 }
@@ -107,6 +108,7 @@ export default function AdminPage() {
           body: { action: 'get_store_metrics', orderIds: batch.map(order => order.id) }
         });
         const metricsById = new Map((response.metrics || []).map(metric => [metric.orderId, metric]));
+        const feesById = new Map((response.fees || []).map(fee => [fee.orderId, fee]));
         setStoreRouteMetrics(previous => {
           const next = { ...previous };
           batch.forEach(order => {
@@ -116,7 +118,8 @@ export default function AdminPage() {
             const metric = metricsById.get(order.id);
             next[order.id] = {
               key,
-              metrics: metric || (existing?.key === key ? existing.metrics : undefined)
+              metrics: metric || (existing?.key === key ? existing.metrics : undefined),
+              fee: feesById.get(order.id) ?? (existing?.key === key && existing.fee ? existing.fee : null)
             };
           });
           return next;
@@ -535,11 +538,6 @@ export default function AdminPage() {
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
             )}
-            <DeliveryGroupSuggestions orders={orders.filter(order =>
-              !order.driver_id && !order.ifood_dispatching_at &&
-              ((['recebido', 'em_preparo', 'pronto'].includes(order.status) && !order.ifood_dispatched_at) ||
-               (order.status === 'em_rota' && order.ifood_dispatched_at))
-            )} />
             {!loading && missingRouteMetrics.length > 0 && (
               <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
                 <p className="text-sm text-amber-900">
@@ -573,6 +571,7 @@ export default function AdminPage() {
                               const matchesOrder = entry?.key === routeMetricsKey(o);
                               return <OrderCard key={o.id} order={o}
                                 metrics={matchesOrder ? entry.metrics : undefined}
+                                fee={matchesOrder ? entry.fee : undefined}
                                 drivers={drivers} onChanged={loadOrders} onOpen={setOpenOrderId} />;
                             })}
                           </div>
@@ -597,6 +596,7 @@ export default function AdminPage() {
                   const matchesOrder = entry?.key === routeMetricsKey(o);
                   return <OrderCard key={o.id} order={o}
                     metrics={matchesOrder ? entry.metrics : undefined}
+                    fee={matchesOrder ? entry.fee : undefined}
                     drivers={drivers} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
                 })}
               </div>}
@@ -728,6 +728,7 @@ export default function AdminPage() {
         const detailOrder = openOrderId && (orders.find(o => o.id === openOrderId) || finalOrders.find(o => o.id === openOrderId));
         if (!detailOrder) return null;
         return <OrderDetails order={detailOrder} drivers={drivers} onClose={() => setOpenOrderId(null)}
+          fee={storeRouteMetrics[detailOrder.id]?.key === routeMetricsKey(detailOrder) ? storeRouteMetrics[detailOrder.id]?.fee : undefined}
           onChanged={detailOrder.status === 'entregue' || detailOrder.status === 'cancelado' ? loadFinalOrders : loadOrders} />;
       })()}
     </div>

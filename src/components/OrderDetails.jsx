@@ -11,8 +11,10 @@ import OrderDiscounts from './OrderDiscounts';
 import CallCustomer from './CallCustomer';
 import DriverOption from './DriverOption';
 import { useNow } from '../lib/useNow';
-import { ACTIVE_STATUSES, BADGE_TONES, getTimeBadge, paymentInfo } from '../lib/orderView';
+import { ACTIVE_STATUSES, BADGE_TONES, fulfillmentLabel, getAmountToCollect, getTimeBadge, paymentInfo } from '../lib/orderView';
+import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 import { getOrderHistory } from '../lib/orderHistory';
+import DeliveryFee from './DeliveryFee';
 
 const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
@@ -36,7 +38,7 @@ function Section({ title, children, className = '' }) {
 
 const linkClass = 'text-sm font-medium text-[#1D4ED8] hover:underline';
 
-export default function OrderDetails({ order, drivers = [], onChanged, onClose }) {
+export default function OrderDetails({ order, drivers = [], fee, onChanged, onClose }) {
   const { call } = useApi();
   const panelRef = useRef(null);
   const dragStart = useRef(null);
@@ -110,6 +112,9 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
   const now = useNow(active);
   const badge = getTimeBadge(order, now);
   const payment = paymentInfo(order);
+  const amountToCollect = getAmountToCollect(order);
+  const ownDelivery = isOwnDelivery(order);
+  const fulfillment = fulfillmentLabel(order);
   const driverName = drivers.find(d => d.id === order.driver_id)?.name;
   const loading = (k) => loadingKey === k;
 
@@ -351,8 +356,10 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                   <span>Total</span><span className="tabular-nums">R$ {fmtBRL(order.total_value)}</span>
                 </div>
                 <OrderDiscounts benefits={order.benefits_raw} total={order.benefits_value} />
-                <p className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wide ${payment.online ? BADGE_TONES.online : BADGE_TONES.warn}`}>
-                  {payment.online ? 'Pago online · nada a cobrar' : `Cobrar na entrega · R$ ${fmtBRL(order.total_value)} · ${payment.label}`}
+                <p className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wide ${amountToCollect > 0 ? BADGE_TONES.warn : BADGE_TONES.online}`}>
+                  {amountToCollect > 0
+                    ? `${ownDelivery ? 'Cobrar na entrega' : 'Cobrar do cliente'} · R$ ${fmtBRL(amountToCollect)} · ${payment.label}`
+                    : payment.online ? 'Pago online · nada a cobrar' : 'Nada a cobrar'}
                 </p>
               </Section>
 
@@ -385,7 +392,18 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                 )}
               </Section>
 
-              <Section title="Entrega" className="lg:col-start-2 lg:row-start-2">
+              {!ownDelivery && (
+                <Section title="Atendimento" className="lg:col-start-2 lg:row-start-2">
+                  <p className="rounded-xl bg-[#E0E9FF] px-3 py-2 text-sm font-semibold text-[#1D4ED8]">{fulfillment}</p>
+                  <p className="mt-2 text-xs text-[#5F6368]">
+                    {order.fulfillment_type === 'pickup'
+                      ? 'O cliente retira o pedido na loja. Não há endereço, entregador nem repasse.'
+                      : 'A entrega é feita pela logística do iFood. Não entra na fila dos entregadores nem gera repasse.'}
+                  </p>
+                </Section>
+              )}
+
+              {ownDelivery && <Section title="Entrega" className="lg:col-start-2 lg:row-start-2">
                 <div className="space-y-0.5 text-sm">
                   <p className="font-medium">{order.manual_navigation_address || order.route_label || addressLine || 'Endereço não informado'}</p>
                   {addressLine2 && <p className="text-[#5F6368]">{addressLine2}</p>}
@@ -464,9 +482,9 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                     </div>
                   </div>
                 )}
-              </Section>
+              </Section>}
 
-              <Section title="Entregador" className="lg:col-start-2 lg:row-start-3">
+              {ownDelivery && <Section title="Entregador" className="lg:col-start-2 lg:row-start-3">
                 {order.driver_id && active ? (
                   <div className="space-y-2">
                     <p className="text-sm">Entregador: <span className="font-semibold">{driverName || 'Indisponível'}</span></p>
@@ -513,7 +531,8 @@ export default function OrderDetails({ order, drivers = [], onChanged, onClose }
                     )}
                   </div>
                 )}
-              </Section>
+                <DeliveryFee order={order} fee={fee} className="mt-2" />
+              </Section>}
 
               <Section title="Histórico" className="lg:col-start-1 lg:row-start-3">
                 <ol className="space-y-2 text-sm">

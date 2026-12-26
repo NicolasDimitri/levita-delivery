@@ -5,12 +5,13 @@ import { useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { useNow } from '../lib/useNow';
 import { ORDER_STATUS, fmtBRL } from '../lib/constants';
-import { ACTIVE_STATUSES, BADGE_TONES, countItems, getTimeBadge, paymentInfo, shortName } from '../lib/orderView';
+import { ACTIVE_STATUSES, BADGE_TONES, countItems, fulfillmentLabel, getAmountToCollect, getTimeBadge, paymentInfo, shortName } from '../lib/orderView';
 import DirectionBadge from './DirectionBadge';
+import DeliveryFee from './DeliveryFee';
 
 export { ORDER_STATUS };
 
-export default function OrderCard({ order, drivers = [], onChanged, onOpen, metrics }) {
+export default function OrderCard({ order, drivers = [], onChanged, onOpen, metrics, fee }) {
   const { call } = useApi();
   const [loadingKey, setLoadingKey] = useState(null);
   const [error, setError] = useState('');
@@ -18,6 +19,8 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen, metr
   const now = useNow(active);
   const badge = getTimeBadge(order, now);
   const payment = paymentInfo(order);
+  const amountToCollect = getAmountToCollect(order);
+  const fulfillment = fulfillmentLabel(order);
   const items = countItems(order);
   const driverName = drivers.find(d => d.id === order.driver_id)?.name;
   const label = order.display_id ? `#${order.display_id}` : 'sem número';
@@ -48,15 +51,18 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen, metr
           : !active && <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${order.status === 'cancelado' ? BADGE_TONES.late : order.status === 'entregue' ? BADGE_TONES.online : BADGE_TONES.neutral}`}>{status.label}</span>}
       </div>
       <div className="mt-2">
-        <DirectionBadge order={order} metrics={metrics} horizontal />
+        {fulfillment
+          ? <span className="rounded-full bg-[#E0E9FF] px-2 py-0.5 text-xs font-semibold text-[#1D4ED8]">{fulfillment}</span>
+          : <DirectionBadge order={order} metrics={metrics} horizontal />}
       </div>
       <p className="mt-1 truncate text-sm text-[#5F6368]">
-        {order.neighborhood || 'Bairro não informado'} · {items} {items === 1 ? 'item' : 'itens'}
+        {fulfillment ? '' : `${order.neighborhood || 'Bairro não informado'} · `}{items} {items === 1 ? 'item' : 'itens'}
       </p>
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-base font-bold">R$ {fmtBRL(order.total_value)}</span>
-          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${payment.online ? BADGE_TONES.online : BADGE_TONES.warn}`}>{payment.label}</span>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${amountToCollect > 0 ? BADGE_TONES.warn : BADGE_TONES.online}`}
+            title={amountToCollect > 0 ? `Cobrar R$ ${fmtBRL(amountToCollect)}` : 'Nada a cobrar'}>{payment.label}</span>
         </div>
         {order.status === 'recebido' && (
           <button type="button" disabled={loadingKey === 'accept'} className={`${actionClass} bg-[#D93A2B] hover:bg-[#b92f22]`}
@@ -72,15 +78,19 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen, metr
         )}
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
-      {active && (
-        <p className="mt-2 border-t border-[#E6E3DC] pt-2 text-xs text-[#5F6368]">
-          {order.driver_id
-            ? <>Entregador: <span className="font-semibold text-[#1a1b20]">{driverName || 'Indisponível'}</span></>
-            : order.status === 'em_rota'
-              ? 'Entregador: —'
-              : <span className="font-bold text-[#7A4E00]">Aguardando entregador</span>}
-        </p>
+      {active && !fulfillment && (
+        <div className="mt-2 border-t border-[#E6E3DC] pt-2 text-xs text-[#5F6368]">
+          <p>
+            {order.driver_id
+              ? <>Entregador: <span className="font-semibold text-[#1a1b20]">{driverName || 'Indisponível'}</span></>
+              : order.status === 'em_rota'
+                ? 'Entregador: —'
+                : <span className="font-bold text-[#7A4E00]">Aguardando entregador</span>}
+          </p>
+          <DeliveryFee order={order} fee={fee} className="!text-xs" />
+        </div>
       )}
+      {!active && !fulfillment && <DeliveryFee order={order} fee={fee} className="mt-2 !text-xs" />}
     </article>
   );
 }

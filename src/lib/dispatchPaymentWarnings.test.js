@@ -20,3 +20,11 @@ test('considera pagamentos mistos e pedidos antigos sem detalhes', () => {
   ]);
   assert.deepEqual(warnings, { cash: ['#abcdefgh'], card: ['#abcdefgh', '#13'] });
 });
+
+test('pagamento online com saldo pendente também gera aviso pelo valor a cobrar', () => {
+  const warnings = getDispatchPaymentWarnings([
+    { id: 'part', display_id: '16', payment_category: 'online', total_value: 40, payment_raw: { pending: 15, methods: [{ type: 'ONLINE', method: 'CREDIT' }, { type: 'OFFLINE', method: 'CASH' }] } },
+    { id: 'zero', display_id: '17', payment_category: 'dinheiro', total_value: 40, payment_raw: { pending: 0, methods: [{ type: 'OFFLINE', method: 'CASH' }] } }
+  ]);
+  assert.deepEqual(warnings, { cash: ['#16'], card: [] });
+});
