@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
+import { canAccessDeliveries } from '../../lib/deliveryAccess.js';
 import { verifyDeliveryCode } from '../../lib/ifood.js';
 import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
 import { checkDeliveryTokenConfiguration, openDeliveryToken, sealDeliveryToken } from '../../lib/deliveryConfirmationToken.js';
@@ -33,6 +34,10 @@ export function createVerifyDeliveryHandler({
     const { data: userData, error: userError } = await db.auth.getUser(jwt);
     if (userError || !userData?.user) return res.status(401).json({ error: 'Não autenticado' });
     const requesterId = userData.user.id;
+    const { data: profile, error: profileError } = await db.from('profiles')
+      .select('role, driver_approved').eq('id', requesterId).single();
+    if (profileError || !canAccessDeliveries(profile)) return res.status(403).json({ error: 'Sem permissão' });
+    const isAdmin = profile.role === 'admin';
     const { orderId, code, useStoredCode, storedCodeCredential, receipt, action = 'verify' } = req.body || {};
     if (!['verify', 'status', 'finalize', 'list'].includes(action)) {
       return res.status(400).json({ error: 'Ação inválida' });
@@ -44,6 +49,7 @@ export function createVerifyDeliveryHandler({
         .select('order_id, orders!inner(id, driver_id, customer_name, display_id)')
         .eq('driver_id', requesterId)
         .eq('state', 'pending')
+        .eq('orders.fulfillment_type', 'delivery')
         .eq('orders.driver_id', requesterId);
       if (error) {
         console.error('=== [VERIFY-DELIVERY] falha ao listar confirmações pendentes ===', { error: error.code });
@@ -57,11 +63,8 @@ export function createVerifyDeliveryHandler({
       .select(ORDER_FIELDS).eq('id', orderId).single();
     if (orderError || !order) return res.status(404).json({ error: 'Pedido não encontrado' });
 
-    let isAdmin = false;
-    if (order.driver_id !== requesterId) {
-      const { data: profile } = await db.from('profiles').select('role').eq('id', requesterId).single();
-      if (profile?.role !== 'admin') return res.status(403).json({ error: 'Sem permissão para confirmar esse pedido' });
-      isAdmin = true;
+    if (order.fulfillment_type !== 'delivery' || (!isAdmin && order.driver_id !== requesterId)) {
+      return res.status(403).json({ error: 'Sem permissão para confirmar esse pedido' });
     }
 
     const progressRelation = Array.isArray(order.delivery_confirmation_progress)
