@@ -120,7 +120,16 @@ begin
     raise exception 'O saldo mudou. Confira o saldo atualizado antes de registrar o pagamento.';
   end if;
   insert into public.withdrawals(driver_id, valor, paid_by, idempotency_key)
-    values (p_driver_id, v_balance, auth.uid(), p_idempotency_key) returning id into v_id;
+    values (p_driver_id, v_balance, auth.uid(), p_idempotency_key)
+    on conflict (idempotency_key) do nothing returning id into v_id;
+  if v_id is null then
+    select * into strict v_previous from public.withdrawals where idempotency_key = p_idempotency_key;
+    if v_previous.driver_id <> p_driver_id or v_previous.valor <> p_expected_amount
+       or v_previous.paid_by is distinct from auth.uid() then
+      raise exception 'Chave já usada em outro pagamento.';
+    end if;
+    return v_previous.id;
+  end if;
   return v_id;
 end;
 $$;

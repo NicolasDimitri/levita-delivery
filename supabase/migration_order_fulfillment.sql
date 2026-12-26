@@ -75,6 +75,9 @@ begin
      and v_order.delivery_verification_until > clock_timestamp() then
     return 'busy';
   end if;
+  if v_order.delivery_verification_token is not null then
+    return 'uncertain';
+  end if;
   update public.orders
   set delivery_verification_token = p_token,
       delivery_verification_driver_id = p_driver_id,
@@ -154,6 +157,12 @@ security definer
 set search_path = ''
 as $$
 begin
+  if tg_op = 'UPDATE' and new.fulfillment_type <> 'delivery'
+     and new.fulfillment_type is distinct from old.fulfillment_type then
+    new.driver_id := null;
+    new.assigned_at := null;
+    return new;
+  end if;
   if tg_op = 'INSERT' then
     -- Retirada e logística externa nunca entram na fila do entregador, mesmo com apoio fechado.
     if new.fulfillment_type <> 'delivery' then
@@ -195,8 +204,38 @@ revoke all on function public.guard_order_driver_assignment() from public, anon,
 drop trigger if exists orders_guard_driver_assignment on public.orders;
 -- O nome mantém este trigger depois de assign_new_order_to_support_driver (ordem alfabética).
 create trigger orders_guard_driver_assignment
-  before insert or update of driver_id on public.orders
+  before insert or update of driver_id, fulfillment_type on public.orders
   for each row execute function public.guard_order_driver_assignment();
+
+-- A decisão de crédito e a leitura da reserva são serializadas com a atualização do pedido.
+-- Em resultado incerto não se presume quem entregou, mesmo após expirar a reserva curta.
+create or replace function public.record_dispatched_driver_earning(p_order_id uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_order public.orders%rowtype;
+begin
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found then return 'not_found'; end if;
+  if v_order.status not in ('entregue', 'cancelado')
+     or v_order.fulfillment_type <> 'delivery' or v_order.driver_id is null
+     or v_order.ifood_dispatched_at is null then return 'skipped'; end if;
+  if v_order.delivery_verification_token is not null
+     or exists (select 1 from public.delivery_confirmation_progress p
+       where p.order_id = p_order_id and p.driver_id is distinct from v_order.driver_id) then
+    return 'uncertain';
+  end if;
+  insert into public.delivery_history(order_id, driver_id, valor_entrega)
+    values (p_order_id, v_order.driver_id, null)
+    on conflict (order_id) do nothing;
+  if exists (select 1 from public.delivery_history h
+    where h.order_id = p_order_id and h.driver_id is distinct from v_order.driver_id) then
+    return 'driver_changed';
+  end if;
+  return 'recorded';
+end;
+$$;
+revoke all on function public.record_dispatched_driver_earning(uuid) from public, anon, authenticated;
+grant execute on function public.record_dispatched_driver_earning(uuid) to service_role;
 
 -- 4. Contestação manual de pedidos cancelados. Registro local: nada é enviado ao iFood.
 create table if not exists public.order_disputes (
@@ -232,7 +271,8 @@ returns table (
   order_total jsonb,
   payment_pending jsonb,
   benefits_raw jsonb,
-  reimbursement numeric
+  reimbursement numeric,
+  fulfillment_type text
 )
 language plpgsql
 security invoker
@@ -266,7 +306,8 @@ begin
       else jsonb_set(o.subtotal -> 'total', '{serviceFees}', 'null'::jsonb, true)
     end,
     o.payment_raw -> 'pending', o.benefits_raw,
-    case when o.status = 'cancelado' then d.reimbursed_amount end
+    case when o.status = 'cancelado' then d.reimbursed_amount end,
+    o.fulfillment_type
   from public.orders o
   left join public.order_disputes d on d.order_id = o.id
   where (o.status = 'entregue' or (o.status = 'cancelado' and d.status = 'reimbursed'))
@@ -291,7 +332,8 @@ returns table (
   order_total jsonb,
   payment_pending jsonb,
   benefits_raw jsonb,
-  reimbursement numeric
+  reimbursement numeric,
+  fulfillment_type text
 )
 language plpgsql
 security invoker
@@ -308,7 +350,8 @@ begin
       at time zone 'America/Sao_Paulo')::date,
     o.subtotal ->> 'createdAt' is null,
     o.subtotal -> 'total', o.payment_raw -> 'pending', o.benefits_raw,
-    case when o.status = 'cancelado' then d.reimbursed_amount end
+    case when o.status = 'cancelado' then d.reimbursed_amount end,
+    o.fulfillment_type
   from public.orders o
   left join public.order_disputes d on d.order_id = o.id
   where o.status = 'entregue' or (o.status = 'cancelado' and d.status = 'reimbursed')

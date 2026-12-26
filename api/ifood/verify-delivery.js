@@ -7,7 +7,7 @@ import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
 import { checkDeliveryTokenConfiguration, openDeliveryToken, sealDeliveryToken } from '../../lib/deliveryConfirmationToken.js';
 import { finalizeDelivery, publicProgress, readDeliveryProgress } from '../../lib/deliveryConfirmationFinalizer.js';
 
-const ORDER_FIELDS = 'id, status, driver_id, fulfillment_type, ifood_order_id, ifood_customer_id, latitude, longitude, route_latitude, route_longitude, delivery_verification_driver_id, delivery_verification_until, delivery_confirmation_progress(state, driver_id)';
+const ORDER_FIELDS = 'id, status, driver_id, fulfillment_type, ifood_order_id, ifood_customer_id, latitude, longitude, route_latitude, route_longitude, delivery_verification_token, delivery_verification_driver_id, delivery_verification_until, delivery_confirmation_progress(state, driver_id)';
 const VERIFICATION_RESERVATION_SECONDS = 60;
 
 function verificationInProgress(order) {
@@ -16,6 +16,7 @@ function verificationInProgress(order) {
 
 const CLAIM_ERRORS = {
   busy: [409, 'Já existe uma verificação deste pedido em andamento. Aguarde alguns segundos e consulte a situação.'],
+  uncertain: [409, 'O resultado anterior é incerto e requer revisão manual. Não envie o código novamente.'],
   driver_changed: [409, 'O entregador responsável pelo pedido mudou'],
   invalid_status: [409, 'A entrega só pode ser confirmada depois do despacho'],
   not_delivery: [409, 'Pedidos de retirada ou com entrega do iFood não são confirmados pelo entregador'],
@@ -79,8 +80,9 @@ export function createVerifyDeliveryHandler({
         const progress = publicProgress(await readDeliveryProgress(db, order.id));
         if (progress.state === 'not_found') {
           // Sem comprovante: o webhook CON pode ter concluído, ou uma verificação incerta ainda está reservada.
-          if (order.status === 'entregue') return res.status(200).json({ state: 'complete' });
           if (verificationInProgress(order)) return res.status(200).json({ state: 'verifying' });
+          if (order.delivery_verification_token) return res.status(200).json({ state: 'uncertain' });
+          if (order.status === 'entregue') return res.status(200).json({ state: 'complete' });
         }
         return res.status(200).json(progress);
       } catch (error) {
@@ -155,24 +157,31 @@ export function createVerifyDeliveryHandler({
     }
     if (claim !== 'claimed') {
       const [status, message] = CLAIM_ERRORS[claim] || [409, 'Não foi possível verificar este pedido agora'];
-      return res.status(status).json({ error: message, ...(claim === 'busy' ? { state: 'verifying' } : {}) });
+      return res.status(status).json({ error: message, ...(claim === 'busy' ? { state: 'verifying' } : {}),
+        ...(claim === 'uncertain' ? { state: 'uncertain', uncertain: true } : {}) });
     }
 
     let result;
     try {
       result = await verifyCode(order.ifood_order_id, codeToUse);
     } catch (error) {
-      // Resultado incerto: a reserva expira sozinha; nada é reenviado automaticamente.
+      // O bloqueio de atribuição expira, mas o marcador incerto permanece para impedir crédito inseguro.
       console.error('=== [VERIFY-DELIVERY] resultado do iFood indisponível ===', { orderId });
       return res.status(502).json({ error: 'Não foi possível confirmar o resultado no iFood. Consulte a situação antes de tentar novamente.', uncertain: true });
     }
     if (result?.valid === false) {
-      const { error: releaseError } = await db.rpc('release_delivery_verification', {
+      const { data: released, error: releaseError } = await db.rpc('release_delivery_verification', {
         p_order_id: order.id,
         p_token: verificationToken
       });
       if (releaseError) {
         console.error('=== [VERIFY-DELIVERY] falha ao liberar reserva ===', { orderId, error: releaseError.code || null });
+      } else if (released) {
+        try {
+          await recordEarnings(db, order);
+        } catch (error) {
+          console.error('=== [VERIFY-DELIVERY] falha ao reconciliar repasse ===', { orderId, error: error.code || null });
+        }
       }
       return res.status(200).json({ valid: false });
     }
@@ -190,6 +199,7 @@ export function createVerifyDeliveryHandler({
         driverId: order.driver_id,
         customerId: order.ifood_customer_id,
         requesterId,
+        verificationToken,
         code: codeToUse,
         confirmedAt
       }, 'receipt', 24 * 60 * 60 * 1000);
@@ -207,7 +217,7 @@ export function createVerifyDeliveryHandler({
       p_confirmed_at: confirmedAt
     });
     if (recordError) {
-      // A reserva continua valendo até expirar; o comprovante permite finalizar sem reenviar o código.
+      // O marcador persiste; o comprovante permite repetir a gravação atômica sem reenviar o código.
       console.error('=== [VERIFY-DELIVERY] falha ao gravar comprovante ===', { orderId, error: recordError.code || null });
       return res.status(200).json({ valid: true, state: 'running', receipt: receiptToken, recorded: false });
     }

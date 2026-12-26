@@ -53,11 +53,14 @@ export function calculateOrderSettlement(order) {
   }
   if (benefitsSum !== discount) return { error: 'Total dos descontos não confere' };
 
-  const gross = subtotal + delivery;
-  if (gross + additionalFees - discount !== orderAmount) return { error: 'Total do pedido não confere' };
+  if (subtotal + delivery + additionalFees - discount !== orderAmount) return { error: 'Total do pedido não confere' };
+  const gross = subtotal + (order.fulfillment_type === 'external' ? 0 : delivery);
   if (merchant > gross) return { error: 'Incentivo da loja excede o valor da venda' };
   if (orderAmount === 0 || (pending !== 0 && pending !== orderAmount)) {
     return { error: 'Pagamento requer conferência' };
+  }
+  if (order.fulfillment_type === 'external' && pending !== 0 && delivery !== 0) {
+    return { error: 'Pagamento na entrega externa requer conferência' };
   }
 
   const saleBase = gross - merchant;

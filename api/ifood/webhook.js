@@ -336,8 +336,11 @@ async function handlePlaced(event) {
       orderId: event.orderId,
       localOrderId: existingOrder.id
     });
-    await calculateStoreMetricsForPlacedOrder(existingOrder, event);
     await syncOrderSubtotalForOrder(event);
+    const { data: refreshed, error: refreshError } = await supabaseAdmin.from('orders')
+      .select(ROUTE_ORDER_FIELDS).eq('id', existingOrder.id).single();
+    if (refreshError) throw refreshError;
+    await calculateStoreMetricsForPlacedOrder(refreshed, event);
     return;
   }
 

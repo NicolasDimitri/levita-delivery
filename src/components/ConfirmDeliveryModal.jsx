@@ -56,6 +56,8 @@ export function DeliveryConfirmationProgress({
       ? 'O iFood ainda está processando esta verificação. Aguarde alguns segundos e verifique de novo.'
       : uncertainState === 'not_found'
         ? 'Nenhuma confirmação foi registrada para este pedido. Se o cliente confirmar o código, você pode digitá-lo novamente.'
+        : uncertainState === 'uncertain'
+          ? 'O resultado não pôde ser confirmado. Não reenvie o código; solicite revisão ao administrador.'
         : null;
     return (
       <>
