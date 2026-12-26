@@ -417,6 +417,22 @@ test('detalhes avisam coordenadas ausentes só em pedidos ativos e permitem alte
   });
 });
 
+test('detalhes não oferecem cálculo manual de métricas para pedidos novos ou antigos', async () => {
+  await withModules(({ OrderDetails }) => {
+    const render = order => renderToStaticMarkup(React.createElement(OrderDetails, {
+      order, drivers: [], onClose() {}
+    }));
+    const order = {
+      ...base, status: 'pronto', latitude: -7.2, longitude: -35.8,
+      created_at: new Date(Date.now() - 30_000).toISOString()
+    };
+    assert.doesNotMatch(render(order), /Calcular métricas|Calculando métricas/);
+    assert.doesNotMatch(render({
+      ...order, created_at: new Date(Date.now() - 61_000).toISOString()
+    }), /Calcular métricas|Calculando métricas/);
+  });
+});
+
 test('administrador revisa confirmação com justificativa e ciente do bloqueio de repasse', async () => {
     await withModules(async ({ OrderAdjustments, OrderCard, supabase }) => {
       const originalRpc = supabase.rpc;

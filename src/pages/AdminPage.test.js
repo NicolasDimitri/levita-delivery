@@ -135,6 +135,11 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
       assert.deepEqual(paymentAttempts[1], paymentAttempts[0]);
       assert.equal(storage.size, 0);
       assert.equal(button('Reenviar registro'), undefined);
+      await act(async () => button('Ativos').props.onClick());
+      order.created_at = new Date(Date.now() - 120000).toISOString();
+      metricsSaved = false;
+      await act(async () => refresh.callback());
+      assert.doesNotMatch(output(), /pedido\(s\) antigo\(s\) sem métricas|Calcular métricas|Calculando métricas/);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
       supabase.from = original.from;

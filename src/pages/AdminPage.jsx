@@ -75,8 +75,6 @@ export default function AdminPage() {
   const [withdrawError, setWithdrawError] = useState('');
   const [loading, setLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
-  const [routeMetricsBackfillBusy, setRouteMetricsBackfillBusy] = useState(false);
-  const [routeMetricsBackfillMessage, setRouteMetricsBackfillMessage] = useState('');
   const [routeMetricsGraceTime, setRouteMetricsGraceTime] = useState(Date.now());
   const [finalOrdersError, setFinalOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
@@ -161,34 +159,6 @@ export default function AdminPage() {
     }
     setLoading(false);
   }, [loadStoreRouteMetrics]);
-
-  async function backfillMissingRouteMetrics() {
-    const missing = orders.filter(order =>
-      routeMetricsKey(order) && !isStoreRouteMetricsPending(order) &&
-      storeRouteMetrics[order.id]?.key === routeMetricsKey(order) &&
-      !storeRouteMetrics[order.id]?.metrics && order.status !== 'cancelado'
-    );
-    if (!missing.length) return;
-
-    setRouteMetricsBackfillBusy(true);
-    setRouteMetricsBackfillMessage('');
-    try {
-      let updated = 0;
-      for (let start = 0; start < missing.length; start += 6) {
-        const batch = missing.slice(start, start + 6);
-        const result = await call('/api/driver/request-withdrawal', {
-          body: { action: 'backfill_store_metrics', orderIds: batch.map(order => order.id) }
-        });
-        updated += result.metrics?.length || 0;
-      }
-      await loadOrders();
-      setRouteMetricsBackfillMessage(`${updated} pedido(s) processado(s).`);
-    } catch (error) {
-      setRouteMetricsBackfillMessage(`Não foi possível calcular as métricas antigas: ${error.message}`);
-    } finally {
-      setRouteMetricsBackfillBusy(false);
-    }
-  }
 
   const loadFinalOrders = useCallback(async () => {
     const requestId = ++finalOrdersRequest.current;
@@ -532,21 +502,6 @@ export default function AdminPage() {
             )}
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
-            )}
-            {!loading && missingRouteMetrics.length > 0 && (
-              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                <p className="text-sm text-amber-900">
-                  {missingRouteMetrics.length} pedido(s) antigo(s) sem métricas de rota.
-                </p>
-                <button type="button" onClick={backfillMissingRouteMetrics}
-                  disabled={routeMetricsBackfillBusy}
-                  className="mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
-                  {routeMetricsBackfillBusy ? 'Calculando métricas...' : 'Calcular métricas antigas'}
-                </button>
-                {routeMetricsBackfillMessage && (
-                  <p role="status" className="mt-2 text-sm text-amber-900">{routeMetricsBackfillMessage}</p>
-                )}
-              </div>
             )}
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
