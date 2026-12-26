@@ -230,7 +230,7 @@ export default function IfoodHomologationPage() {
       setStoreError('Esta loja não está autorizada para escrita. Use o único merchantId de teste configurado em IFOOD_MERCHANT_IDS.');
       setDetails(null);
       setStatus(null);
-      setHours([]);
+      setHours(null);
       setInterruptions([]);
       return;
     }
@@ -244,7 +244,7 @@ export default function IfoodHomologationPage() {
     ]);
     setDetails(results[0].status === 'fulfilled' ? results[0].value : null);
     setStatus(results[1].status === 'fulfilled' ? results[1].value : null);
-    setHours(results[2].status === 'fulfilled' ? getShifts(results[2].value) : []);
+    setHours(results[2].status === 'fulfilled' ? getShifts(results[2].value) : null);
     setInterruptions(results[3].status === 'fulfilled' ? interruptionList(results[3].value) : []);
     const errors = results.filter((result) => result.status === 'rejected').map((result) => result.reason.message);
     setStoreError(errors.join(' '));
@@ -337,7 +337,8 @@ export default function IfoodHomologationPage() {
   }
 
   async function applyChecklistHours() {
-    if (!hours) return;
+    // Sem leitura confiável dos horários atuais não há como preservar os outros dias.
+    if (!Array.isArray(hours)) return;
     const unchanged = hours.filter((shift) => !['SATURDAY', 'SUNDAY'].includes(shift.dayOfWeek));
     const shifts = [
       ...unchanged,
@@ -346,7 +347,7 @@ export default function IfoodHomologationPage() {
       { dayOfWeek: 'SUNDAY', start: '13:00:00', duration: 180 },
       { dayOfWeek: 'SUNDAY', start: '17:00:00', duration: 360 }
     ];
-    await perform('set-hours', { shifts }, 'Horários de funcionamento atualizados no iFood.', loadStore);
+    await perform('set-hours', { shifts, baseShifts: hours }, 'Horários de funcionamento atualizados no iFood.', loadStore);
   }
 
   async function uploadImage(file) {
@@ -552,7 +553,7 @@ export default function IfoodHomologationPage() {
     return Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now();
   });
   const availability = getAvailability(status, details || selectedMerchant);
-  const hoursByDay = hours.reduce((grouped, shift) => {
+  const hoursByDay = (hours || []).reduce((grouped, shift) => {
     const shiftsForDay = grouped[shift.dayOfWeek] || [];
     return { ...grouped, [shift.dayOfWeek]: [...shiftsForDay, shift] };
   }, {});
@@ -710,7 +711,9 @@ export default function IfoodHomologationPage() {
                     <h3 className="font-semibold text-gray-800">Horário de funcionamento</h3>
                     <p className="mt-1 text-sm text-gray-500">A configuração atual da loja, organizada por dia da semana.</p>
                   </div>
-                  {loadingStore ? <p className="text-sm text-gray-500">Carregando horários…</p> : hours.length === 0 ? (
+                  {loadingStore ? <p className="text-sm text-gray-500">Carregando horários…</p> : hours === null ? (
+                    <p className="text-sm text-red-700">Não foi possível ler os horários atuais. Atualize antes de alterar.</p>
+                  ) : hours.length === 0 ? (
                     <EmptyState message="Nenhum horário retornado para esta loja." />
                   ) : (
                     <div className="divide-y divide-gray-100 rounded-xl border border-gray-100">
@@ -730,7 +733,7 @@ export default function IfoodHomologationPage() {
                     <p className="mt-1">Sáb. 10:00–19:00 · Dom. 09:00–12:00, 13:00–16:00 e 17:00–23:00</p>
                     <p className="mt-1 text-xs text-gray-500">Os horários dos outros dias são preservados.</p>
                   </div>
-                  <ActionButton onClick={applyChecklistHours} disabled={!isAuthorizedMerchant || busy || loadingStore}>
+                  <ActionButton onClick={applyChecklistHours} disabled={!isAuthorizedMerchant || busy || loadingStore || !Array.isArray(hours)}>
                     Aplicar horários de funcionamento
                   </ActionButton>
                 </div>
