@@ -265,3 +265,11 @@ Para limpar os registros do banco de desenvolvimento, execute `supabase/migratio
 - **Nomes de campos de adicionais**: no arquivo `api/ifood/webhook.js`, a leitura dos adicionais (`item.options`) foi feita com base na documentação pública, mas o iFood às vezes varia esse campo por categoria de pedido. Gere um pedido de teste real e confira o JSON antes de confiar 100% nisso — ajuste se precisar.
 - **Prazo de confirmação**: o iFood cancela automaticamente pedidos não confirmados em poucos minutos. Fique de olho na tela de admin com alguma notificação sonora/visual se for usar isso de verdade no dia a dia (não incluído neste MVP).
 - **Esse projeto não inclui polling como rede de segurança** — se o webhook falhar ou cair por algum motivo, o pedido só vai aparecer quando o próximo evento (ex: CONCLUDED) chegar. Pra produção séria, vale adicionar um polling de segurança depois.
+
+## 7. Base do novo financeiro
+
+As migrations em `supabase/migrations` exigem o schema existente com `profiles`, `is_admin()` e a extensão `uuid-ossp` do Supabase. Elas criam um único financeiro compartilhado pelas três lojas, acessível apenas a administradores; `expenses`, `payments` e a tela atual não são alterados. Contas começam com saldo zero e os cartões são criados sem dias de fechamento ou vencimento.
+
+Faturas só são calculadas quando ambos os dias do cartão estiverem configurados. Alterar esses dias recalcula também as faturas históricas; confira os valores antes de usá-los. Compras e pagamentos usam as datas de negócio em `America/Fortaleza`; a previsão de repasses atual permanece separada e continua sendo uma estimativa.
+
+Use um projeto de teste, nunca produção, para executar `supabase/tests/financeiro.sql` depois das migrations. O teste usa uma transação com rollback. Os tipos em `src/lib/database.types.ts` são gerados a partir do schema público do projeto de desenvolvimento; regenere-os com `supabase gen types typescript --remote=ID_DO_PROJETO_DE_TESTE --schema public` após alterações no schema.
