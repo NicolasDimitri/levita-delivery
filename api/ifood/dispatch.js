@@ -228,7 +228,7 @@ export default async function handler(req, res) {
 
   const { data: profile, error: profileError } = await supabaseAdmin
     .from('profiles')
-    .select('role')
+    .select('role, driver_approved')
     .eq('id', userData.user.id)
     .single();
 
@@ -243,7 +243,7 @@ export default async function handler(req, res) {
   }
 
   if (action === 'dispatch') {
-    if (profile?.role !== 'driver') {
+    if (profile?.role !== 'driver' || profile.driver_approved !== true) {
       console.warn('=== [API /api/ifood/dispatch] PERFIL SEM PERMISSÃO PARA DESPACHAR ===', {
         role: profile?.role || null
       });

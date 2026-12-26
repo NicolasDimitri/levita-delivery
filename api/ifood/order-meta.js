@@ -1,6 +1,7 @@
 // Prepara uma credencial cifrada sem expor o código salvo ao navegador.
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { sealDeliveryToken } from '../../lib/deliveryConfirmationToken.js';
+import { canAccessDeliveries } from '../../lib/deliveryAccess.js';
 
 export function createOrderMetaHandler({ db, sealToken = sealDeliveryToken }) {
   return async function handler(req, res) {
@@ -11,13 +12,15 @@ export function createOrderMetaHandler({ db, sealToken = sealDeliveryToken }) {
 
     const { orderId } = req.query;
     if (!orderId) return res.status(400).json({ error: 'orderId é obrigatório' });
+    const { data: profile, error: profileError } = await db.from('profiles')
+      .select('role, driver_approved').eq('id', userData.user.id).single();
+    if (profileError || !canAccessDeliveries(profile)) return res.status(403).json({ error: 'Sem permissão' });
     const { data: order, error: orderError } = await db.from('orders')
-      .select('driver_id, ifood_customer_id, status').eq('id', orderId).single();
+      .select('driver_id, ifood_customer_id, status, fulfillment_type').eq('id', orderId).single();
     if (orderError || !order) return res.status(404).json({ error: 'Pedido não encontrado' });
 
-    if (order.driver_id !== userData.user.id) {
-      const { data: profile } = await db.from('profiles').select('role').eq('id', userData.user.id).single();
-      if (profile?.role !== 'admin') return res.status(403).json({ error: 'Sem permissão' });
+    if (order.fulfillment_type !== 'delivery' || (order.driver_id !== userData.user.id && profile.role !== 'admin')) {
+      return res.status(403).json({ error: 'Sem permissão' });
     }
 
     let storedCodeCredential = null;
