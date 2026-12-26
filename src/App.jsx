@@ -7,6 +7,8 @@ import AdminPage from './pages/AdminPage';
 import DriverPage from './pages/DriverPage';
 import ExpensesPage from './pages/ExpensesPage';
 import InventoryPage from './pages/InventoryPage';
+import ShoppingListPage from './pages/ShoppingListPage';
+import DevBanner from './components/DevBanner';
 import { IFOOD_HOMOLOGATION_ENABLED } from './lib/featureFlags';
 
 // Carregada só quando a flag do ambiente de testes está ativa; sem ela o chunk nem é gerado.
@@ -109,6 +111,15 @@ export default function App() {
           element={
             <PrivateRoute role="admin">
               <InventoryPage />
+            </PrivateRoute>
+          }
+        />
+
+        <Route
+          path="/lista-de-compras"
+          element={
+            <PrivateRoute role="admin">
+              <ShoppingListPage />
             </PrivateRoute>
           }
         />
