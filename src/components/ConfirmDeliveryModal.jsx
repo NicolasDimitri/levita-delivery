@@ -4,6 +4,23 @@ import { supabase } from '../supabaseClient';
 import { extractDigitsFromSpeech } from '../lib/extractDigitsFromSpeech';
 
 const INVALID_DELIVERY_CODE_MESSAGE = 'Código inválido';
+const UNCERTAIN_MESSAGE = 'Não foi possível determinar se o iFood confirmou o código. O código não será reenviado automaticamente.';
+const FINALIZATION_POLL_MS = 1500;
+const FINALIZATION_POLL_LIMIT = 6;
+
+// Códigos reprovados de forma inequívoca pelo iFood (valid:false), por pedido.
+// Falhas, timeouts e limites de requisição nunca entram aqui.
+const rejectedCodesByOrder = new Map();
+
+export function isRejectedDeliveryCode(orderId, code) {
+  return Boolean(code) && Boolean(rejectedCodesByOrder.get(orderId)?.has(code));
+}
+
+export function rememberRejectedDeliveryCode(orderId, code) {
+  if (!orderId || !code) return;
+  if (!rejectedCodesByOrder.has(orderId)) rejectedCodesByOrder.set(orderId, new Set());
+  rejectedCodesByOrder.get(orderId).add(code);
+}
 
 async function callApi(path, options = {}) {
   const { data: sessionData } = await supabase.auth.getSession();
@@ -23,17 +40,39 @@ async function callApi(path, options = {}) {
     const error = new Error(json.error || 'Erro na requisição');
     error.uncertain = Boolean(json.uncertain);
     error.errorCode = json.errorCode;
+    error.state = json.state;
     error.responseReceived = true;
     throw error;
   }
   return json;
 }
 
-export function DeliveryConfirmationProgress({ phase, error, onClose }) {
+export function DeliveryConfirmationProgress({
+  phase, error, onClose, onCheckStatus, checking = false, uncertainState = null, onRetryEntry,
+  finalization = null, onRetryFinalize
+}) {
   if (phase === 'uncertain') {
+    const statusMessage = uncertainState === 'verifying'
+      ? 'O iFood ainda está processando esta verificação. Aguarde alguns segundos e verifique de novo.'
+      : uncertainState === 'not_found'
+        ? 'Nenhuma confirmação foi registrada para este pedido. Se o cliente confirmar o código, você pode digitá-lo novamente.'
+        : null;
     return (
       <>
-        <p role="alert" className="mb-4 text-sm text-red-700">{error || 'Não foi possível determinar se o iFood confirmou o código. Confira com o suporte antes de reenviar.'}</p>
+        <p role="alert" className="mb-3 text-sm text-red-700">{error || UNCERTAIN_MESSAGE}</p>
+        {statusMessage && <p role="status" className="mb-3 text-sm text-amber-700">{statusMessage}</p>}
+        {onCheckStatus && (
+          <button type="button" onClick={onCheckStatus} disabled={checking}
+            className="w-full rounded-lg border border-blue-600 py-2 text-sm font-medium text-blue-700 disabled:opacity-60">
+            {checking ? 'Verificando...' : 'Verificar situação'}
+          </button>
+        )}
+        {uncertainState === 'not_found' && onRetryEntry && (
+          <button type="button" onClick={onRetryEntry}
+            className="mt-2 w-full rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-700">
+            Digitar código novamente
+          </button>
+        )}
         <button type="button" onClick={onClose} className="mt-2 w-full rounded-lg border border-gray-300 py-2 text-sm font-medium text-gray-600">Sair sem confirmar</button>
       </>
     );
@@ -43,6 +82,19 @@ export function DeliveryConfirmationProgress({ phase, error, onClose }) {
       <p role="status" className="mb-4 rounded-lg bg-green-50 p-3 text-sm font-semibold text-green-700">
         Código confirmado. Entrega concluída com sucesso.
       </p>
+      {finalization === 'running' && <p role="status" className="mb-3 text-xs text-gray-500">Registrando a entrega no sistema...</p>}
+      {finalization === 'complete' && <p role="status" className="mb-3 text-xs text-green-700">Entrega registrada.</p>}
+      {finalization === 'failed' && (
+        <>
+          <p role="alert" className="mb-2 text-xs text-amber-700">O iFood confirmou, mas o registro interno não terminou. O código não será reenviado.</p>
+          {onRetryFinalize && (
+            <button type="button" onClick={onRetryFinalize}
+              className="mb-2 w-full rounded-lg border border-amber-500 py-2 text-sm font-medium text-amber-800">
+              Concluir registro
+            </button>
+          )}
+        </>
+      )}
       <button type="button" onClick={onClose} className="w-full rounded-lg bg-green-600 py-2 text-sm font-semibold text-white hover:bg-green-700">Fechar</button>
     </>
   );
@@ -58,15 +110,73 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   const [needsCredentialRefresh, setNeedsCredentialRefresh] = useState(false);
   const [refreshingCredential, setRefreshingCredential] = useState(false);
   const [credentialMessage, setCredentialMessage] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [uncertainState, setUncertainState] = useState(null);
+  const [finalization, setFinalization] = useState(null);
   const notifiedRef = useRef(false);
+  const completionRef = useRef(null);
   const credentialRef = useRef(storedCodeCredential || null);
   const refreshRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+  const pollTimerRef = useRef(null);
 
-  function finish() { setPhase('complete'); }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pollTimerRef.current && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(pollTimerRef.current);
+      }
+    };
+  }, []);
+
+  function statusRequest() {
+    return callApi('/api/ifood/verify-delivery', {
+      method: 'POST',
+      body: JSON.stringify({ orderId: order.id, action: 'status' })
+    });
+  }
+
+  // Acompanha a finalização em segundo plano enquanto o modal está aberto, sem reenviar o código.
+  function followFinalization(attempt = 0) {
+    if (!mountedRef.current || typeof window === 'undefined' || typeof window.setTimeout !== 'function') return;
+    pollTimerRef.current = window.setTimeout(async () => {
+      try {
+        const progress = await statusRequest();
+        if (!mountedRef.current) return;
+        if (progress.state === 'complete') return setFinalization('complete');
+        if (progress.state === 'failed') return setFinalization('failed');
+      } catch {
+        if (!mountedRef.current) return;
+      }
+      if (attempt + 1 < FINALIZATION_POLL_LIMIT) followFinalization(attempt + 1);
+    }, FINALIZATION_POLL_MS);
+  }
+
+  function requestFinalization(receipt) {
+    if (mountedRef.current) setFinalization('running');
+    return callApi('/api/ifood/verify-delivery', {
+      method: 'POST',
+      body: JSON.stringify({ orderId: order.id, action: 'finalize', receipt })
+    }).then(result => {
+      if (!mountedRef.current) return;
+      if (result.state === 'complete') setFinalization('complete');
+      else followFinalization();
+    }).catch(finalizeError => {
+      console.error('Não foi possível concluir o processamento após a confirmação do iFood', finalizeError);
+      if (mountedRef.current) setFinalization('failed');
+    });
+  }
+
+  function finish({ finalize = false, receipt = null } = {}) {
+    completionRef.current = { finalize, receipt };
+    setPhase('complete');
+  }
 
   useEffect(() => {
     if (phase !== 'complete' || notifiedRef.current) return;
     notifiedRef.current = true;
+    const { finalize, receipt } = completionRef.current;
     // Aguarda uma pintura do sucesso; fechar o modal não cancela os quadros.
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
@@ -75,9 +185,39 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
         } catch (callbackError) {
           console.error('Não foi possível atualizar a tela após confirmar a entrega', callbackError);
         }
+        if (!finalize) return;
+        requestFinalization(receipt);
       });
     });
+    // requestFinalization usa refs e o pedido atual; a notificação roda uma única vez.
   }, [phase, onConfirmed, order.id]);
+
+  async function checkStatus() {
+    setChecking(true);
+    try {
+      const progress = await statusRequest();
+      if (!mountedRef.current) return;
+      if (progress.state === 'complete') {
+        setError('');
+        finish({ finalize: false });
+      } else if (['running', 'pending', 'failed'].includes(progress.state)) {
+        setError('');
+        finish({ finalize: true, receipt: null });
+      } else {
+        setUncertainState(progress.state);
+      }
+    } catch {
+      if (mountedRef.current) setUncertainState('unavailable');
+    } finally {
+      if (mountedRef.current) setChecking(false);
+    }
+  }
+
+  function retryEntry() {
+    setPhase('entry');
+    setUncertainState(null);
+    setError('');
+  }
 
   async function refreshSavedCode({ explicit = false } = {}) {
     const requestId = ++refreshRequestRef.current;
@@ -191,9 +331,14 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
   }
 
   async function handleConfirm({ useStoredCode }) {
+    if (!useStoredCode && isRejectedDeliveryCode(order.id, code)) {
+      setError(INVALID_DELIVERY_CODE_MESSAGE);
+      return;
+    }
     setLoading(true);
     setError('');
     const credentialUsed = useStoredCode ? credentialRef.current : undefined;
+    const codeUsed = useStoredCode ? null : code;
     try {
       const result = await callApi('/api/ifood/verify-delivery', {
         method: 'POST',
@@ -205,15 +350,37 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
         })
       });
 
-      if (!result.valid) {
+      if (result.valid === false) {
+        rememberRejectedDeliveryCode(order.id, codeUsed);
         setError(INVALID_DELIVERY_CODE_MESSAGE);
         setLoading(false);
         return;
       }
+      if (result.valid !== true) {
+        setLoading(false);
+        setError(UNCERTAIN_MESSAGE);
+        setPhase('uncertain');
+        await checkStatus();
+        return;
+      }
 
       setLoading(false);
-      finish();
+      finish({ finalize: result.state !== 'complete', receipt: result.receipt || null });
     } catch (err) {
+      setLoading(false);
+      if (err.state === 'verifying') {
+        setError(err.message);
+        setUncertainState('verifying');
+        setPhase('uncertain');
+        return;
+      }
+      if (err.uncertain || !err.responseReceived) {
+        setError(UNCERTAIN_MESSAGE);
+        setPhase('uncertain');
+        // Consulta a situação uma vez; o código nunca é reenviado automaticamente.
+        await checkStatus();
+        return;
+      }
       if (useStoredCode && err.errorCode === 'STORED_CODE_CREDENTIAL_INVALID') {
         const refreshed = credentialRef.current && credentialRef.current !== credentialUsed;
         setNeedsCredentialRefresh(!refreshed);
@@ -221,16 +388,7 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
           ? 'O código salvo foi atualizado. Confirme novamente.'
           : 'O acesso ao código salvo expirou ou é inválido. Atualize para continuar.');
       } else {
-        setError(
-          err.message?.includes('Confirmation code is invalid')
-            ? INVALID_DELIVERY_CODE_MESSAGE
-            : err.message || 'Não foi possível confirmar a entrega. Tente novamente.'
-        );
-      }
-      setLoading(false);
-      if (err.uncertain || !err.responseReceived) {
-        setError('Não foi possível determinar se o iFood confirmou o código. Confira com o suporte antes de reenviar.');
-        setPhase('uncertain');
+        setError(err.message || 'Não foi possível confirmar a entrega. Tente novamente.');
       }
     }
   }
@@ -244,7 +402,17 @@ export default function ConfirmDeliveryModal({ order, hasStoredCode, storedCodeC
         <p className="mb-4 text-sm text-gray-500">Pedido de {order.customer_name}</p>
 
         {phase !== 'entry' ? (
-          <DeliveryConfirmationProgress phase={phase} error={error} onClose={onClose} />
+          <DeliveryConfirmationProgress
+            phase={phase}
+            error={error}
+            onClose={onClose}
+            onCheckStatus={checkStatus}
+            checking={checking}
+            uncertainState={uncertainState}
+            onRetryEntry={retryEntry}
+            finalization={finalization}
+            onRetryFinalize={() => requestFinalization(completionRef.current?.receipt || null)}
+          />
         ) : (
           <>
         <div className="mb-3">
