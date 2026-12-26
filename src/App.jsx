@@ -7,6 +7,7 @@ import DriverPage from './pages/DriverPage';
 import ExpensesPage from './pages/ExpensesPage';
 import IfoodHomologationPage from './pages/IfoodHomologationPage';
 import InventoryPage from './pages/InventoryPage';
+import ShoppingListPage from './pages/ShoppingListPage';
 import DevBanner from './components/DevBanner';
 
 function PrivateRoute({ role, children }) {
@@ -83,6 +84,15 @@ export default function App() {
           element={
             <PrivateRoute role="admin">
               <InventoryPage />
+            </PrivateRoute>
+          }
+        />
+
+        <Route
+          path="/lista-de-compras"
+          element={
+            <PrivateRoute role="admin">
+              <ShoppingListPage />
             </PrivateRoute>
           }
         />

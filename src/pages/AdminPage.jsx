@@ -365,6 +365,7 @@ export default function AdminPage() {
         <nav className="space-y-2" aria-label="Navegação principal">
           <button type="button" onClick={() => setTab('ativos')} className={`w-full rounded-xl px-4 py-3 text-left text-sm font-semibold ${tab !== 'entregadores' ? 'bg-[#2a2d35]' : 'text-slate-300 hover:bg-white/10'}`}>Pedidos</button>
           <Link to="/estoque" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Estoque</Link>
+          <Link to="/lista-de-compras" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Lista de compras</Link>
           <div className="h-10" aria-hidden="true" />
           <Link to="/financeiro" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Financeiro</Link>
           <button type="button" onClick={() => setTab('entregadores')} className={`w-full rounded-xl px-4 py-3 text-left text-sm ${tab === 'entregadores' ? 'bg-[#2a2d35] text-white' : 'text-slate-300 hover:bg-white/10'}`}>Entregadores</button>
@@ -569,6 +570,7 @@ export default function AdminPage() {
         <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-3 z-30 w-48 rounded-2xl border border-[#dedbd6] bg-white p-2 shadow-lg lg:hidden">
           <button type="button" onClick={() => { setTab('finalizados'); setShowMore(false); }} className="block w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-gray-50">Finalizados</button>
           <button type="button" onClick={() => { setTab('entregadores'); setShowMore(false); }} className="block w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-gray-50">Entregadores</button>
+          <Link to="/lista-de-compras" className="block rounded-lg px-3 py-3 text-sm hover:bg-gray-50">Lista de compras</Link>
           <Link to="/homologacao-ifood" className="block rounded-lg px-3 py-3 text-sm hover:bg-gray-50">Gestão da loja</Link>
           <button type="button" onClick={signOut} className="block w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-gray-50">Sair</button>
         </div>
