@@ -126,8 +126,8 @@ async function processEvent(event) {
     onDuplicate: async duplicate => {
       console.log('=== [WEBHOOK] evento duplicado ignorado ===', { eventId: duplicate.id, code: duplicate.code });
       if (['PLC', 'PLACED'].includes(String(duplicate.code || '').toUpperCase())) {
-        await ensureExistingPlacedOrderMetrics(duplicate);
         await syncOrderSubtotalForOrder(duplicate);
+        await ensureExistingPlacedOrderMetrics(duplicate);
       }
       return 'duplicate';
     }
@@ -326,8 +326,8 @@ async function handlePlaced(event) {
       orderId: event.orderId,
       localOrderId: existingOrder.id
     });
-    await cacheOrderRouteMetrics(existingOrder);
     await syncOrderSubtotalForOrder(event);
+    await ensureExistingPlacedOrderMetrics(event);
     return;
   }
 

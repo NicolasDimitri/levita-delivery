@@ -49,6 +49,12 @@ begin
   end loop;
   payment := public.pay_driver(d, 1000.50, k);
   assert payment = public.pay_driver(d, 1000.50, k);
+  begin
+    perform public.pay_driver('c0000000-0000-0000-0000-000000000003', 1000.50, k);
+    assert false, 'Chave compartilhada entre entregadores';
+  exception when raise_exception then
+    assert sqlerrm = 'Chave já usada em outro pagamento.';
+  end;
   assert (select count(*) from public.withdrawals where driver_id = d) = 1002;
   assert exists (select 1 from public.withdrawals where id = payment and paid_by = auth.uid());
   assert (select count(*) from public.driver_balance_adjustments where driver_id = d and created_by = auth.uid() and reason <> 'legado') = 2;

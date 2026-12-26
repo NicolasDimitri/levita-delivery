@@ -66,6 +66,18 @@ const cases = [
   }
 ];
 
+test('entrega externa não soma o frete do iFood ao repasse da loja', () => {
+  const result = calculateOrderSettlement({ ...order(), fulfillment_type: 'external' });
+  assert.equal(result.gross, 2100);
+  assert.equal(result.commission, 252);
+  assert.equal(result.onlineFee, 67);
+  assert.equal(result.payout, 1781);
+  assert.match(calculateOrderSettlement({ ...order(27), fulfillment_type: 'external' }).error, /conferência/);
+  assert.match(calculateOrderSettlement({
+    ...order(), fulfillment_type: 'external', order_total: { ...order().order_total, orderAmount: 22 }
+  }).error, /não confere/);
+});
+
 for (const fixture of cases) {
   test(`estima pedido ${fixture.name}`, () => {
     const [subTotal, deliveryFee, additionalFees, benefits, orderAmount] = fixture.total;

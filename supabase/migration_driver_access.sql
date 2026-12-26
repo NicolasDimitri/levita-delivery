@@ -152,7 +152,8 @@ begin
   where id = p_order_id and fulfillment_type = 'delivery' and driver_id is null
     and ifood_dispatching_at is null
     and ((status in ('recebido','em_preparo','pronto') and ifood_dispatched_at is null)
-      or (status = 'em_rota' and ifood_dispatched_at is not null));
+      or (status = 'em_rota' and ifood_dispatched_at is not null))
+    and not exists (select 1 from public.delivery_confirmation_progress c where c.order_id = p_order_id);
   if not found then raise exception 'Este pedido já foi aceito ou não está mais disponível.'; end if;
   return p_order_id;
 end;
