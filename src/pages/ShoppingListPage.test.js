@@ -45,7 +45,7 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       if (table === 'profiles') return {
         select() { return this; },
         eq() { return this; },
-        single: async () => ({ data: { id: 'admin', name: 'Admin' }, error: null }),
+        single: async () => ({ data: { id: 'admin', name: 'Admin', role: 'admin' }, error: null }),
       };
       assert.equal(table, 'shopping_list_items');
       let payload;
