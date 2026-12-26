@@ -40,25 +40,61 @@ export default function ShoppingListPage() {
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [formOpen, setFormOpen] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [syncError, setSyncError] = useState('');
   const dialogRef = useRef(null);
   const busy = useRef(false);
+  const loadRequest = useRef(0);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const requestId = ++loadRequest.current;
     try {
       const rows = await fetchAllInventoryRows(supabase, 'shopping_list_items',
         'id,name,quantity,place,purchased,created_at', ['created_at', 'id']);
+      if (requestId !== loadRequest.current) return;
       setItems(rows);
       setError('');
     } catch (loadError) {
       console.error('Não foi possível carregar a lista de compras', loadError);
-      setError('Não foi possível carregar a lista de compras. Verifique a conexão e tente atualizar.');
+      if (requestId === loadRequest.current) {
+        setError('Não foi possível sincronizar a lista de compras. Verifique a conexão e tente novamente.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequest.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    load();
+    const channel = supabase.channel('shopping-list')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_list_items' }, () => {
+        if (active) load();
+      })
+      .subscribe((status, channelError) => {
+        if (!active) return;
+        const connected = status === 'SUBSCRIBED';
+        setRealtimeConnected(connected);
+        if (connected) {
+          setSyncError('');
+          load();
+        } else if (channelError || ['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+          console.error('Realtime da lista de compras indisponível', { status, error: channelError });
+          setSyncError('Conexão em tempo real indisponível. A lista será sincronizada automaticamente a cada 10 segundos.');
+        }
+      });
+    return () => {
+      active = false;
+      loadRequest.current += 1;
+      supabase.removeChannel(channel);
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (realtimeConnected) return;
+    const interval = setInterval(load, 10000);
+    return () => clearInterval(interval);
+  }, [load, realtimeConnected]);
 
   useEffect(() => {
     if (!formOpen) return;
@@ -83,18 +119,18 @@ export default function ShoppingListPage() {
     setSaving(true);
     setFormError('');
     try {
-      const { data, error: insertError } = await supabase.from('shopping_list_items')
+      const { error: insertError } = await supabase.from('shopping_list_items')
         .insert({ name: name.trim(), quantity: quantity.trim(), place: place.trim() })
         .select('id,name,quantity,place,purchased,created_at').single();
       if (insertError) throw insertError;
-      setItems(current => [...current, data]);
       setName('');
       setQuantity('');
       setPlace('');
       closeForm();
+      await load();
     } catch (insertError) {
       console.error('Não foi possível adicionar o item', insertError);
-      setFormError('Não foi possível confirmar a inclusão. Feche o formulário e atualize a lista antes de tentar novamente.');
+      setFormError('Não foi possível confirmar a inclusão. Feche o formulário e confira a lista antes de tentar novamente.');
     } finally {
       busy.current = false;
       setSaving(false);
@@ -107,14 +143,14 @@ export default function ShoppingListPage() {
     setSaving(true);
     setError('');
     try {
-      const { data, error: updateError } = await supabase.from('shopping_list_items')
+      const { error: updateError } = await supabase.from('shopping_list_items')
         .update({ purchased: !item.purchased }).eq('id', item.id)
         .select('id,name,quantity,place,purchased,created_at').single();
       if (updateError) throw updateError;
-      setItems(current => current.map(existing => existing.id === item.id ? data : existing));
+      await load();
     } catch (updateError) {
       console.error('Não foi possível atualizar o item', updateError);
-      setError('Não foi possível confirmar a alteração. Atualize a lista antes de tentar novamente.');
+      setError('Não foi possível confirmar a alteração. Use Tentar novamente para conferir a lista antes de repetir a marcação.');
     } finally {
       busy.current = false;
       setSaving(false);
@@ -135,9 +171,10 @@ export default function ShoppingListPage() {
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-5 sm:px-6 sm:pt-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-2xl font-bold tracking-tight text-stone-900">Lista de compras</h1>
-          <Button variant="secondary" size="sm" disabled={loading || saving} onClick={load}>Atualizar</Button>
         </div>
         <ErrorMsg message={error} />
+        {error && <Button variant="secondary" size="sm" disabled={saving} onClick={load}>Tentar novamente</Button>}
+        {syncError && <p role="status" className="text-sm text-stone-600">{syncError}</p>}
         {loading ? <p role="status" className="text-sm text-stone-600">Carregando...</p> : items && (
           items.length === 0 ? <EmptyState message="Nenhum item na lista de compras." /> : (
             <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200" aria-label="Pendentes primeiro, depois comprados">
@@ -150,7 +187,7 @@ export default function ShoppingListPage() {
       </main>
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-3xl justify-end px-4 sm:px-6">
         <Button type="button" aria-haspopup="dialog" className="pointer-events-auto min-h-12 gap-2 shadow-lg"
-          disabled={loading || (saving && !formOpen) || !items}
+          disabled={loading || !items}
           onClick={() => { setFormError(''); setFormOpen(true); }}>
           <span aria-hidden="true" className="text-xl leading-none">+</span> Adicionar item
         </Button>

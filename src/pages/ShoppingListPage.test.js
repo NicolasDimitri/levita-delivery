@@ -18,10 +18,27 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
     const { supabase } = await server.ssrLoadModule('/src/supabaseClient.js');
     const original = {
       from: supabase.from,
+      channel: supabase.channel,
+      removeChannel: supabase.removeChannel,
       getSession: supabase.auth.getSession,
       onAuthStateChange: supabase.auth.onAuthStateChange,
     };
     const rows = [];
+    let onChange;
+    let onStatus;
+    let removed = false;
+    let finishUpdate;
+    const channel = {
+      on(event, filter, callback) {
+        assert.equal(event, 'postgres_changes');
+        assert.equal(filter.table, 'shopping_list_items');
+        onChange = callback;
+        return this;
+      },
+      subscribe(callback) { onStatus = callback; callback('SUBSCRIBED'); return this; },
+    };
+    supabase.channel = () => channel;
+    supabase.removeChannel = value => { assert.equal(value, channel); removed = true; };
     supabase.auth.getSession = async () => ({ data: { session: { user: { id: 'admin' } } } });
     supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });
     supabase.from = table => {
@@ -36,12 +53,13 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       return {
         select() { return this; },
         order() { return this; },
-        range: async () => ({ data: [...rows], error: null }),
+        range: async () => ({ data: rows.map(row => ({ ...row })), error: null }),
         insert(value) { payload = value; return this; },
         update(value) { payload = value; return this; },
         eq(_column, value) { id = value; return this; },
         async single() {
           if (id) {
+            await new Promise(resolve => { finishUpdate = resolve; });
             Object.assign(rows.find(row => row.id === id), payload);
             return { data: { ...rows.find(row => row.id === id) }, error: null };
           }
@@ -89,7 +107,10 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
         { name: 'Banana', quantity: '2 kg', place: 'Hortifruti' });
       let itemButton = renderer.root.findByProps({ 'aria-pressed': false });
       assert.match(JSON.stringify(renderer.toJSON()), /2 kg.*Hortifruti/);
-      await act(async () => itemButton.props.onClick());
+      let update;
+      await act(async () => { update = itemButton.props.onClick(); });
+      assert.equal(renderer.root.findByProps({ 'aria-haspopup': 'dialog' }).props.disabled, false);
+      await act(async () => { finishUpdate(); await update; });
       itemButton = renderer.root.findByProps({ 'aria-pressed': true });
       assert.match(JSON.stringify(renderer.toJSON()), /line-through/);
       await act(async () => openForm());
@@ -102,12 +123,29 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
       const itemButtons = renderer.root.findAll(node => node.type === 'button' && typeof node.props['aria-pressed'] === 'boolean');
       assert.deepEqual(itemButtons.map(node => node.props['aria-pressed']), [false, true]);
-      await act(async () => itemButton.props.onClick());
+      await act(async () => { update = itemButton.props.onClick(); });
+      await act(async () => { finishUpdate(); await update; });
       assert.equal(renderer.root.findAllByProps({ 'aria-pressed': true }).length, 0);
       assert.equal(rows[0].purchased, false);
+      rows.push({ id: 'remote', name: 'Arroz', quantity: '5 kg', place: 'Mercado', purchased: false });
+      await act(async () => onChange());
+      assert.match(JSON.stringify(renderer.toJSON()), /Arroz/);
+      assert.equal(renderer.root.findAllByType('li').length, 3);
+      rows[2].purchased = true;
+      await act(async () => onChange());
+      assert.equal(renderer.root.findAllByProps({ 'aria-pressed': true }).length, 1);
+      await act(async () => onChange());
+      assert.equal(renderer.root.findAllByType('li').length, 3);
+      rows.pop();
+      await act(async () => onStatus('SUBSCRIBED'));
+      assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Arroz/);
+      assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Atualizar/);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
+      assert.equal(removed, true);
       supabase.from = original.from;
+      supabase.channel = original.channel;
+      supabase.removeChannel = original.removeChannel;
       supabase.auth.getSession = original.getSession;
       supabase.auth.onAuthStateChange = original.onAuthStateChange;
     }
