@@ -1,6 +1,13 @@
 -- Apply after migration_driver_self_assignment.sql and migration_admin_unassign_driver.sql.
 -- Only new orders are affected when support is closed.
 begin;
+do $$
+begin
+  if to_regprocedure('public.is_approved_driver()') is not null then
+    raise exception 'Migração antiga: não substitua as regras de migration_driver_access.sql.';
+  end if;
+end;
+$$;
 
 create table if not exists public.delivery_support_settings (
   id boolean primary key default true check (id),

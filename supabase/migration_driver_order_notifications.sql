@@ -1,5 +1,12 @@
 -- Notify each affected driver without exposing the order after reassignment.
 begin;
+do $$
+begin
+  if to_regprocedure('public.is_approved_driver()') is not null then
+    raise exception 'Migração antiga: não substitua as regras de migration_driver_access.sql.';
+  end if;
+end;
+$$;
 
 create table if not exists public.driver_order_notifications (
   driver_id uuid primary key references public.profiles(id) on delete cascade,
