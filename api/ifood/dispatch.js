@@ -277,7 +277,7 @@ export default async function handler(req, res) {
 
   const { data: order, error: orderError } = await supabaseAdmin
     .from('orders')
-    .select('id, ifood_order_id, display_id, status, driver_id, ifood_dispatched_at, ifood_dispatching_at')
+    .select('id, ifood_order_id, display_id, status, driver_id, fulfillment_type, ifood_dispatched_at, ifood_dispatching_at')
     .eq('id', orderId)
     .single();
   if (orderError || !order) {
@@ -294,6 +294,12 @@ export default async function handler(req, res) {
     currentStatus: order.status,
     hasAssignedDriver: Boolean(order.driver_id)
   });
+
+  if (action === 'reconcile-dispatch' || action === 'release-dispatch') {
+    if ((order.fulfillment_type ?? 'delivery') !== 'delivery') {
+      return res.status(409).json({ error: 'Retirada no balcão e entrega do iFood não usam o despacho da loja.' });
+    }
+  }
 
   if (action === 'reconcile-dispatch') {
     if (order.status !== 'pronto' || (!order.ifood_dispatched_at && !order.ifood_dispatching_at)) {
