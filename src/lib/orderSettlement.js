@@ -12,6 +12,12 @@ function cents(value) {
 }
 
 export function calculateOrderSettlement(order) {
+  // Pedido cancelado com contestação ressarcida: entra no repasse só o valor confirmado.
+  if (order.reimbursement !== null && order.reimbursement !== undefined) {
+    const reimbursement = cents(order.reimbursement);
+    if (reimbursement === null) return { error: 'Ressarcimento inválido' };
+    return { gross: 0, commission: 0, onlineFee: 0, merchant: 0, ifood: 0, pending: 0, net: reimbursement, payout: reimbursement, reimbursement };
+  }
   const total = order.order_total;
   const subtotal = cents(total?.subTotal);
   const delivery = cents(total?.deliveryFee);

@@ -15,6 +15,7 @@ import { ACTIVE_STATUSES, BADGE_TONES, fulfillmentLabel, getAmountToCollect, get
 import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 import { getOrderHistory } from '../lib/orderHistory';
 import DeliveryFee from './DeliveryFee';
+import OrderAdjustments from './OrderAdjustments';
 
 const DeliveryLocationPicker = lazy(() => import('./DeliveryLocationPicker'));
 
@@ -547,6 +548,7 @@ export default function OrderDetails({ order, drivers = [], fee, onChanged, onCl
                   <p className="mt-2 text-xs text-gray-400">Entregue em {fmtDate(order.delivered_at)}{driverName ? ` por ${driverName}` : ''}</p>
                 )}
                 {order.status === 'cancelado' && <p className="mt-2 text-xs text-red-500">Pedido cancelado.</p>}
+                <OrderAdjustments order={order} drivers={drivers} fee={fee} onChanged={onChanged} />
               </Section>
             </div>
           </div>

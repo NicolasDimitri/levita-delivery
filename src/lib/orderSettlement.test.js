@@ -99,6 +99,14 @@ test('não estima pedidos com campos incompletos, valores inconsistentes ou paga
   }], 1)).error);
 });
 
+test('cancelado com ressarcimento confirmado entra no repasse só pelo valor ressarcido', () => {
+  const result = calculateOrderSettlement({ ...order(), reimbursement: '18.40' });
+  assert.equal(result.payout, 1840);
+  assert.equal(result.reimbursement, 1840);
+  assert.ok(calculateOrderSettlement({ ...order(), reimbursement: -1 }).error);
+  assert.equal(calculateOrderSettlement({ ...order(), reimbursement: null }).reimbursement, undefined);
+});
+
 test('detalhamento contém apenas pedidos da loja e dia selecionados, sinalizando excluídos', () => {
   const [store, otherStore] = STORES;
   const base = { ...order(), merchant_id: store.id, order_date: '2026-11-16', date_estimated: false };

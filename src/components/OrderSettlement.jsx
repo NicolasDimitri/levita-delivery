@@ -137,6 +137,8 @@ export default function OrderSettlement() {
                 </div>
                 {reason ? (
                   <p className="mt-2 text-sm text-amber-700">Não calculado: {reason}</p>
+                ) : calculation.reimbursement !== undefined ? (
+                  <p className="mt-2 text-xs text-gray-500">Pedido cancelado · ressarcimento confirmado na contestação</p>
                 ) : (
                   <div className="mt-2 space-y-1 text-xs text-gray-500">
                     <p>Itens e entrega: {money(calculation.gross)}</p>

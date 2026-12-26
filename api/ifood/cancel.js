@@ -1,5 +1,8 @@
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
 import { requestCancellation } from '../../lib/ifood.js';
+import { handleOrderAdjustment } from '../../lib/orderAdjustments.js';
+
+// Também recebe ajustes manuais do administrador (action): repasse manual e contestação local.
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -20,6 +23,19 @@ export default async function handler(req, res) {
     .single();
   if (profile?.role !== 'admin') {
     return res.status(403).json({ error: 'Apenas administradores podem cancelar pedidos' });
+  }
+
+  const { action } = req.body || {};
+  if (action !== undefined && action !== 'cancel') {
+    try {
+      const result = await handleOrderAdjustment(supabaseAdmin, {
+        action, orderId: req.body.orderId, userId: userData.user.id, body: req.body
+      });
+      return res.status(result.status).json(result.body);
+    } catch (err) {
+      console.error('Erro ao registrar ajuste manual do pedido', { action, error: err.message });
+      return res.status(500).json({ error: 'Não foi possível registrar o ajuste. Atualize a tela e tente novamente.' });
+    }
   }
 
   const { orderId, reason, cancellationCode } = req.body || {};
