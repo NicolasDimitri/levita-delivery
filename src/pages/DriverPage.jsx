@@ -12,7 +12,7 @@ import { fmtBRL } from '../lib/constants';
 import { useDriverBalances } from '../lib/useDriverBalances';
 import DriverRideHistory from '../components/DriverRideHistory';
 import { getStoreToOrderDistance } from '../../lib/deliveryDistance.js';
-import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey } from '../../lib/routeMetrics.js';
+import { getMatchingRouteFee, getMatchingRouteMetrics, getRouteMetricsCoordinateKey } from '../../lib/routeMetrics.js';
 import { dispatchOrdersInBatches } from '../lib/dispatchOrders';
 import { getDispatchPaymentWarnings } from '../lib/dispatchPaymentWarnings';
 import {
@@ -22,7 +22,6 @@ import {
   STORE_COORDINATES,
   STORE_RETURN_ADDRESS
 } from '../../lib/deliveryAddress';
-import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 
 const NAVIGATION_APP_STORAGE_KEY = 'delivery-navigation-app';
 
@@ -72,14 +71,19 @@ export default function DriverPage() {
       return;
     }
     try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: ids }
-      });
+      const responses = [];
+      for (let start = 0; start < ids.length; start += 100) {
+        responses.push(await call('/api/driver/request-withdrawal', {
+          body: { action: 'get_store_metrics', orderIds: ids.slice(start, start + 100) }
+        }));
+      }
+      const metrics = responses.flatMap(response => response.metrics || []);
+      const fees = responses.flatMap(response => response.fees || []);
       if (requestId !== requestRef.current) return;
       setMetrics(Object.fromEntries(
         ids.map(id => [id, {
-          metric: (response.metrics || []).find(metric => metric.orderId === id),
-          fee: (response.fees || []).find(fee => fee.orderId === id),
+          metric: metrics.find(metric => metric.orderId === id),
+          fee: fees.find(fee => fee.orderId === id),
           coordinateKey: getRouteMetricsCoordinateKey(ordersById.get(id))
         }])
       ));
@@ -284,7 +288,7 @@ export default function DriverPage() {
                     key={order.id}
                     order={order}
                     metrics={getMatchingRouteMetrics(order, availableRouteMetrics[order.id])}
-                    fee={availableRouteMetrics[order.id]?.fee}
+                    fee={getMatchingRouteFee(order, availableRouteMetrics[order.id])}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}
@@ -332,7 +336,7 @@ export default function DriverPage() {
                   order={o}
                   navigationApp={navigationApp}
                   metrics={getMatchingRouteMetrics(o, storeRouteMetrics[o.id])}
-                  fee={storeRouteMetrics[o.id]?.fee}
+                  fee={getMatchingRouteFee(o, storeRouteMetrics[o.id])}
                   onConfirmDelivery={(order, hasStoredCode, storedCodeCredential) => setConfirmingDelivery({ order, hasStoredCode, storedCodeCredential })}
                 />
               ))}

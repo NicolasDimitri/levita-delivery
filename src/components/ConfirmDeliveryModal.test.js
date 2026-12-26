@@ -34,7 +34,7 @@ test('sucesso permite fechar e incerteza não consulta nem oferece retentativa',
   }
 });
 
-test('exibe sucesso ao confirmar no iFood sem depender de uma segunda requisição do modal', async () => {
+test('exibe sucesso antes de solicitar finalização mesmo se o modal for fechado', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -97,7 +97,7 @@ test('exibe sucesso ao confirmar no iFood sem depender de uma segunda requisiç�
     await act(async () => secondFrame());
     assert.equal(frames.size, 0);
     assert.equal(confirmed, 1);
-    assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
+    assert.equal(calls.filter(call => call.action === 'finalize').length, 1);
     assert.equal(calls.filter(call => !call.action).length, 1);
     assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /ORS|Tentar novamente|Retomar finalização/);
     supabase.auth.getSession = originalGetSession;
@@ -114,7 +114,7 @@ test('exibe sucesso ao confirmar no iFood sem depender de uma segunda requisiç�
   }
 });
 
-test('progresso antigo pendente mostra sucesso sem reenviar código nem pedir finalização ao cliente', async () => {
+test('progresso pendente é finalizado sem reenviar código', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -161,7 +161,7 @@ test('progresso antigo pendente mostra sucesso sem reenviar código nem pedir fi
     const [secondId, secondFrame] = frames.entries().next().value;
     frames.delete(secondId);
     await act(async () => secondFrame());
-    assert.equal(calls.filter(call => call.action === 'finalize').length, 0);
+    assert.equal(calls.filter(call => call.action === 'finalize').length, 1);
     assert.match(JSON.stringify(renderer.toJSON()), /Entrega concluída com sucesso/);
     assert.equal(button('Tentar novamente'), undefined);
     supabase.auth.getSession = originalGetSession;

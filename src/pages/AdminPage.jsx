@@ -10,7 +10,8 @@ import { useDriverBalances } from '../lib/useDriverBalances';
 import DriverRideHistory from '../components/DriverRideHistory';
 import DriverPayment from '../components/DriverPayment';
 import { useApi } from '../lib/useApi';
-import { getMatchingRouteMetrics, getRouteMetricsCoordinateKey } from '../../lib/routeMetrics.js';
+import { getMatchingRouteFee, getMatchingRouteMetrics, getRouteMetricsCoordinateKey, isRouteMetricsBackfillEligible } from '../../lib/routeMetrics.js';
+import { isOwnDelivery } from '../../lib/orderFulfillment.js';
 import OrderCard from '../components/OrderCard';
 import OrderDetails from '../components/OrderDetails';
 import DeliverySupportToggle from '../components/DeliverySupportToggle';
@@ -65,6 +66,8 @@ export default function AdminPage() {
   const [withdrawError, setWithdrawError] = useState('');
   const [loading, setLoading] = useState(true);
   const [ordersError, setOrdersError] = useState('');
+  const [routeMetricsBackfillBusy, setRouteMetricsBackfillBusy] = useState(false);
+  const [routeMetricsBackfillMessage, setRouteMetricsBackfillMessage] = useState('');
   const [finalOrdersError, setFinalOrdersError] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
@@ -83,16 +86,21 @@ export default function AdminPage() {
       return;
     }
     try {
-      const response = await call('/api/driver/request-withdrawal', {
-        body: { action: 'get_store_metrics', orderIds: ids }
-      });
+      const responses = [];
+      for (let start = 0; start < ids.length; start += 100) {
+        responses.push(await call('/api/driver/request-withdrawal', {
+          body: { action: 'get_store_metrics', orderIds: ids.slice(start, start + 100) }
+        }));
+      }
+      const metrics = responses.flatMap(response => response.metrics || []);
+      const fees = responses.flatMap(response => response.fees || []);
       if (requestId !== requestRef.current) return;
       setMetrics(Object.fromEntries(
         ids.map(id => {
           const order = ordersToMeasure.find(item => item.id === id);
           return [id, {
-            metric: (response.metrics || []).find(metric => metric.orderId === id),
-            fee: (response.fees || []).find(fee => fee.orderId === id),
+            metric: metrics.find(metric => metric.orderId === id),
+            fee: fees.find(fee => fee.orderId === id),
             coordinateKey: order ? getRouteMetricsCoordinateKey(order) : null
           }];
         })
@@ -102,6 +110,31 @@ export default function AdminPage() {
       console.error('Não foi possível carregar as métricas de rota dos pedidos', error);
     }
   }, [call]);
+
+  const missingRouteMetrics = orders.filter(order => isOwnDelivery(order) &&
+    getRouteMetricsCoordinateKey(order) && isRouteMetricsBackfillEligible(order) &&
+    storeRouteMetrics[order.id]?.coordinateKey === getRouteMetricsCoordinateKey(order) &&
+    !getMatchingRouteMetrics(order, storeRouteMetrics[order.id]));
+
+  async function backfillMissingRouteMetrics() {
+    setRouteMetricsBackfillBusy(true);
+    setRouteMetricsBackfillMessage('');
+    try {
+      let updated = 0;
+      for (let start = 0; start < missingRouteMetrics.length; start += 6) {
+        const result = await call('/api/driver/request-withdrawal', {
+          body: { action: 'backfill_store_metrics', orderIds: missingRouteMetrics.slice(start, start + 6).map(order => order.id) }
+        });
+        updated += result.metrics?.length || 0;
+      }
+      await loadOrders();
+      setRouteMetricsBackfillMessage(`${updated} pedido(s) processado(s).`);
+    } catch (error) {
+      setRouteMetricsBackfillMessage(`Não foi possível calcular as métricas antigas: ${error.message}`);
+    } finally {
+      setRouteMetricsBackfillBusy(false);
+    }
+  }
 
   const loadOrders = useCallback(async () => {
     const requestId = ++ordersRequest.current;
@@ -423,6 +456,16 @@ export default function AdminPage() {
             {ordersError && (
               <p className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{ordersError}</p>
             )}
+            {!loading && missingRouteMetrics.length > 0 && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm text-amber-900">{missingRouteMetrics.length} pedido(s) antigo(s) sem métricas de rota.</p>
+                <button type="button" onClick={backfillMissingRouteMetrics} disabled={routeMetricsBackfillBusy}
+                  className="mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
+                  {routeMetricsBackfillBusy ? 'Calculando métricas...' : 'Calcular métricas antigas'}
+                </button>
+                {routeMetricsBackfillMessage && <p role="status" className="mt-2 text-sm text-amber-900">{routeMetricsBackfillMessage}</p>}
+              </div>
+            )}
             {loading
               ? <p className="text-sm text-gray-400">Carregando...</p>
               : <div className="grid items-start gap-4 lg:grid-cols-4">
@@ -438,7 +481,7 @@ export default function AdminPage() {
                         : <div className="space-y-3">
                             {colOrders.map(o => {
                               const metrics = getMatchingRouteMetrics(o, storeRouteMetrics[o.id]);
-                              return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} fee={storeRouteMetrics[o.id]?.fee} onChanged={loadOrders} onOpen={setOpenOrderId} />;
+                              return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} fee={getMatchingRouteFee(o, storeRouteMetrics[o.id])} onChanged={loadOrders} onOpen={setOpenOrderId} />;
                             })}
                           </div>
                       }
@@ -459,7 +502,7 @@ export default function AdminPage() {
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {finalOrders.map(o => {
                   const metrics = getMatchingRouteMetrics(o, finalStoreRouteMetrics[o.id]);
-                  return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} fee={finalStoreRouteMetrics[o.id]?.fee} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
+                  return <OrderCard key={o.id} order={o} drivers={drivers} metrics={metrics} fee={getMatchingRouteFee(o, finalStoreRouteMetrics[o.id])} onChanged={loadFinalOrders} onOpen={setOpenOrderId} />;
                 })}
               </div>}
           </>
@@ -595,7 +638,7 @@ export default function AdminPage() {
         if (!detailOrder) return null;
         return <OrderDetails order={detailOrder} drivers={drivers}
           metrics={getMatchingRouteMetrics(detailOrder, storeRouteMetrics[detailOrder.id] || finalStoreRouteMetrics[detailOrder.id])}
-          fee={(storeRouteMetrics[detailOrder.id] || finalStoreRouteMetrics[detailOrder.id])?.fee}
+          fee={getMatchingRouteFee(detailOrder, storeRouteMetrics[detailOrder.id] || finalStoreRouteMetrics[detailOrder.id])}
           onClose={() => setOpenOrderId(null)}
           onChanged={detailOrder.status === 'entregue' || detailOrder.status === 'cancelado' ? loadFinalOrders : loadOrders} />;
       })()}

@@ -30,6 +30,9 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
       total_value: 10, payment_category: 'online', order_items: []
     };
     let metricsSaved = false;
+    let activeOrders = [order];
+    const metricRequests = [];
+    let backfillCalls = 0;
     let approved = false;
     let balance = 25.75;
     const paymentAttempts = [];
@@ -48,10 +51,16 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
     };
     globalThis.fetch = async (_url, options) => {
       const body = JSON.parse(options.body);
+      if (body.action === 'backfill_store_metrics') {
+        backfillCalls++;
+        metricsSaved = true;
+        return Response.json({ metrics: body.orderIds.map(orderId => ({ orderId })) });
+      }
       assert.equal(body.action, 'get_store_metrics');
       routeReads++;
+      metricRequests.push(body.orderIds);
       return Response.json({
-        metrics: metricsSaved ? [{ orderId: order.id, distanceKm: 4.3, durationMinutes: 15 }] : []
+        metrics: metricsSaved ? body.orderIds.map(orderId => ({ orderId, distanceKm: 4.3, durationMinutes: 15 })) : []
       });
     };
     supabase.auth.getSession = async () => ({ data: { session } });
@@ -72,7 +81,7 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
         single() { return Promise.resolve({ data: { id: 'admin-1', role: 'admin', name: 'Admin' }, error: null }); },
         then(resolve, reject) {
           const data = table === 'profiles' ? [{ id: 'new-driver', name: 'Ana', driver_approved: approved }]
-            : table === 'orders' && !this.summary ? [order] : [];
+            : table === 'orders' && !this.summary ? activeOrders : [];
           return Promise.resolve({ data, error: null }).then(resolve, reject);
         }
       };
@@ -133,6 +142,18 @@ test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a
       assert.deepEqual(paymentAttempts[1], paymentAttempts[0]);
       assert.equal(storage.size, 0);
       assert.equal(button('Reenviar registro'), undefined);
+      await act(async () => button('Ativos').props.onClick());
+      order.created_at = new Date(Date.now() - 120000).toISOString();
+      metricsSaved = false;
+      await act(async () => refresh.callback());
+      assert.match(output(), /pedido\(s\) antigo\(s\) sem métricas/);
+      await act(async () => button('Calcular métricas antigas').props.onClick());
+      assert.equal(backfillCalls, 1);
+      assert.doesNotMatch(output(), /pedido\(s\) antigo\(s\) sem métricas/);
+      activeOrders = Array.from({ length: 101 }, (_, index) => ({ ...order, id: `order-${index}` }));
+      metricRequests.length = 0;
+      await act(async () => refresh.callback());
+      assert.deepEqual(metricRequests.map(ids => ids.length), [100, 1]);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
       supabase.from = original.from;

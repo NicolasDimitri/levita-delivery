@@ -293,7 +293,7 @@ test('cards do entregador abrem detalhes carregados, mantêm ações e devolvem 
       });
       const beforeOpen = apiCalls;
       assert.ok(findButton('Confirmar entrega'));
-      assert.ok(renderer.root.findAllByType('a').some(link => link.children.includes('Iniciar rota')));
+      assert.ok(renderer.root.findAllByType('a').some(link => link.children.join('').startsWith('Iniciar rota')));
       assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Ver mais detalhes/);
       await act(async () => findButton('Abrir detalhes do pedido #4640').props.onClick());
       assert.equal(apiCalls, beforeOpen);
