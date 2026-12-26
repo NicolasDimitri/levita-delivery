@@ -152,7 +152,7 @@ export default function DriverPage() {
       return;
     }
     setOrdersError('');
-    await loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota'));
+    await loadStoreRouteMetrics(data || []);
     if (requestId !== ordersRequest.current) return;
     setOrders(data || []);
     setLoading(false);
@@ -305,6 +305,17 @@ export default function DriverPage() {
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
   }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
+
+  useEffect(() => {
+    const missingMetrics = orders.filter(order =>
+      routeMetricsKey(order) &&
+      (storeRouteMetrics[order.id]?.key !== routeMetricsKey(order) ||
+        !storeRouteMetrics[order.id]?.metrics)
+    );
+    if (tab !== 'ativas' || missingMetrics.length === 0) return undefined;
+    const intervalId = window.setInterval(() => loadStoreRouteMetrics(missingMetrics), 30000);
+    return () => window.clearInterval(intervalId);
+  }, [tab, orders, storeRouteMetrics, loadStoreRouteMetrics]);
 
   const tabs = [
     { id: 'disponiveis', label: `Disponíveis${availableOrders.length > 0 ? ` (${availableOrders.length})` : ''}` },

@@ -1,0 +1,54 @@
+name: Reconcile route metrics
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  reconcile:
+    name: Reconcile ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: production
+            url_secret: PRODUCTION_ROUTE_METRICS_RECONCILE_URL
+            auth_secret: PRODUCTION_CRON_SECRET
+            bypass_secret: PRODUCTION_VERCEL_AUTOMATION_BYPASS_SECRET
+          - target: dev
+            url_secret: DEV_ROUTE_METRICS_RECONCILE_URL
+            auth_secret: DEV_CRON_SECRET
+            bypass_secret: DEV_VERCEL_AUTOMATION_BYPASS_SECRET
+    concurrency:
+      group: reconcile-route-metrics-${{ matrix.target }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call authenticated reconciliation endpoint
+        env:
+          RECONCILE_URL: ${{ secrets[matrix.url_secret] }}
+          CRON_SECRET: ${{ secrets[matrix.auth_secret] }}
+          AUTOMATION_BYPASS_SECRET: ${{ secrets[matrix.bypass_secret] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$RECONCILE_URL" =~           ^https://[a-zA-Z0-9.-]+/api/ifood/cleanup-webhook-events$ ]] || [[ -z "$CRON_SECRET" ]]; then
+            echo "::error::Configure the URL and cron secret for this matrix environment."
+            exit 1
+          fi
+          headers=(--header "Authorization: Bearer $CRON_SECRET" --header "x-maintenance-task: reconcile-route-metrics")
+          if [[ -n "$AUTOMATION_BYPASS_SECRET" ]]; then
+            headers+=(--header "x-vercel-protection-bypass: $AUTOMATION_BYPASS_SECRET")
+          fi
+          status=$(curl --proto '=https' --silent --show-error --fail \
+            --connect-timeout 10 --max-time 70 --max-redirs 0 \
+            "${headers[@]}" \
+            --output /dev/null --write-out '%{http_code}' "$RECONCILE_URL")
+          if [[ "$status" != "200" ]]; then
+            echo "::error::Reconciliation endpoint did not return HTTP 200."
+            exit 1
+          fi

@@ -2,6 +2,9 @@
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
+  "functions": {
+    "api/ifood/cleanup-webhook-events.js": { "maxDuration": 60 }
+  },
   "crons": [
     { "path": "/api/ifood/cleanup-webhook-events", "schedule": "0 6 * * *" }
   ]

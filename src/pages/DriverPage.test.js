@@ -25,11 +25,18 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
     const session = { access_token: 'test-token', user: { id: 'driver-1' } };
     const order = {
       id: 'order-1', display_id: '123', status: 'em_preparo', customer_name: 'Cliente Teste',
-      payment_category: 'online', total_value: 10, order_items: []
+      payment_category: 'online', total_value: 10, latitude: -7.2, longitude: -35.8,
+      order_items: []
+    };
+    const availableOrder = {
+      id: 'available-order', display_id: '456', status: 'recebido',
+      customer_name: 'Cliente Disponível', latitude: -7.21, longitude: -35.81,
+      order_items: []
     };
     let rows = [order];
     let pendingOrderQuery;
     let holdNext = false;
+    const metricsRequests = [];
     const intervals = new Map();
     let nextInterval = 0;
     globalThis.window = {
@@ -37,7 +44,25 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       setInterval(callback) { intervals.set(++nextInterval, callback); return nextInterval; },
       clearInterval(id) { intervals.delete(id); }
     };
-    globalThis.fetch = async () => Response.json({ pending: [], metrics: [] });
+    globalThis.fetch = async (_url, options) => {
+      const body = options?.body ? JSON.parse(options.body) : {};
+      if (body.action === 'get_store_metrics') {
+        metricsRequests.push(body);
+        return Response.json({
+          metrics: body.orderIds.flatMap(orderId => {
+            if (orderId === 'order-1') {
+              return [{ orderId, distanceKm: 4.3, durationMinutes: 15 }];
+            }
+            if (orderId === 'available-order') {
+              return [{ orderId, distanceKm: 8.6, durationMinutes: 21 }];
+            }
+            return [];
+          }),
+          storedCodes: []
+        });
+      }
+      return Response.json({ pending: [], metrics: [] });
+    };
     supabase.auth.getSession = async () => ({ data: { session } });
     supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });
     supabase.from = table => {
@@ -61,7 +86,15 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       };
       return query;
     };
-    supabase.rpc = async () => ({ data: [], error: null });
+    supabase.rpc = async name => {
+      if (name === 'get_available_delivery_orders') {
+        return { data: [availableOrder], error: null };
+      }
+      if (name === 'get_available_order_metadata') {
+        return { data: [{ id: availableOrder.id, latitude: availableOrder.latitude, longitude: availableOrder.longitude }], error: null };
+      }
+      return { data: [], error: null };
+    };
     const listeners = [];
     let statusCallback;
     const channel = {
@@ -79,6 +112,25 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       await act(async () => statusCallback('SUBSCRIBED'));
       const output = () => JSON.stringify(renderer.toJSON());
       assert.match(output(), /Cliente Teste/);
+      assert.ok(metricsRequests.some(request =>
+        request.orderIds.includes('order-1')
+      ), 'métricas devem ser lidas para pedido próprio ainda em preparo');
+      assert.match(output(), /4,3 km/);
+      assert.match(output(), /15 min/);
+      assert.ok(metricsRequests.some(request =>
+        request.orderIds.includes('available-order')
+      ), 'métricas também devem ser lidas para pedidos disponíveis');
+      const availableTab = renderer.root.findAllByType('button').find(button =>
+        button.children.some(child => typeof child === 'string' && child.startsWith('Disponíveis'))
+      );
+      await act(async () => availableTab.props.onClick());
+      assert.match(output(), /Cliente Disponível/);
+      assert.match(output(), /8,6 km/);
+      assert.match(output(), /21 min/);
+      const activeTab = renderer.root.findAllByType('button').find(button =>
+        button.children.some(child => typeof child === 'string' && child.startsWith('Entregas'))
+      );
+      await act(async () => activeTab.props.onClick());
       const notification = listeners.find(item => item.filter.table === 'driver_order_notifications');
       assert.equal(notification.filter.filter, 'driver_id=eq.driver-1');
 

@@ -12,21 +12,14 @@ import { getOrderDetails, classifyPayment } from '../../lib/ifood.js';
 import { getDeliveryCoordinates, getPreviousRouteCorrection } from '../../lib/deliveryAddress.js';
 import { recordDriverEarnings } from '../../lib/driverRouteEarnings.js';
 import { ensureStoreMetrics } from '../../lib/storeRouteMetrics.js';
+import { processEventIdempotently, processWebhookBatch } from '../../lib/ifoodWebhookEvents.js';
 
 export const config = {
   api: { bodyParser: false }
 };
 
-async function cacheOrderRouteMetrics(order, event) {
-  try {
-    await ensureStoreMetrics(supabaseAdmin, [order], process.env.ORS_API_KEY);
-  } catch (error) {
-    console.error('Não foi possível salvar as métricas de rota do pedido', {
-      eventId: event.id,
-      orderId: order.id,
-      error: error.message
-    });
-  }
+async function cacheOrderRouteMetrics(order) {
+  await ensureStoreMetrics(supabaseAdmin, [order], process.env.ORS_API_KEY);
 }
 
 function readRawBody(req) {
@@ -95,20 +88,10 @@ export default async function handler(req, res) {
 
   console.log('=== [WEBHOOK] evento(s) recebido(s) do iFood ===', { count: events.length });
 
-  let processingFailed = false;
-  for (const event of events) {
-    try {
-      console.log('=== [WEBHOOK] processando evento do iFood ===', {
-        eventId: event?.id || null,
-        code: event?.code || null,
-        orderId: event?.orderId || null
-      });
-      await recordWebhookAttempt(event, 'received');
-      const outcome = await processEvent(event);
-      await recordWebhookAttempt(event, outcome);
-    } catch (err) {
-      processingFailed = true;
-      await recordWebhookAttempt(event, 'failed', err.message);
+  const statusCode = await processWebhookBatch(events, {
+    processEvent,
+    recordAttempt: recordWebhookAttempt,
+    onError: (err, event) => {
       console.error('=== [WEBHOOK] FALHA AO PROCESSAR EVENTO ===', {
         eventId: event?.id || null,
         code: event?.code || null,
@@ -119,9 +102,7 @@ export default async function handler(req, res) {
         hint: err.hint || null
       });
     }
-  }
-
-  const statusCode = processingFailed ? 500 : 202;
+  });
   console.log('=== [API /api/ifood/webhook] PROCESSAMENTO FINALIZADO ===', {
     eventCount: events.length,
     statusCode,
@@ -131,25 +112,26 @@ export default async function handler(req, res) {
 }
 
 async function processEvent(event) {
-  if (!event?.id) {
-    throw new Error('Evento do iFood sem identificador; não é possível processá-lo com segurança');
-  }
-
-  const { data: already, error: lookupError } = await supabaseAdmin
-    .from('webhook_events')
-    .select('id')
-    .eq('id', event.id)
-    .maybeSingle();
-
-  if (lookupError) throw lookupError;
-  if (already) {
-    console.log('=== [WEBHOOK] evento duplicado ignorado ===', { eventId: event.id, code: event.code });
-    if (['PLC', 'PLACED'].includes(String(event.code || '').toUpperCase())) {
-      await syncOrderSubtotalForOrder(event);
+  console.log('=== [WEBHOOK] processando evento do iFood ===', {
+    eventId: event?.id || null,
+    code: event?.code || null,
+    orderId: event?.orderId || null
+  });
+  return processEventIdempotently(event, {
+    db: supabaseAdmin,
+    process: processEventBody,
+    onDuplicate: async duplicate => {
+      console.log('=== [WEBHOOK] evento duplicado ignorado ===', { eventId: duplicate.id, code: duplicate.code });
+      if (['PLC', 'PLACED'].includes(String(duplicate.code || '').toUpperCase())) {
+        await ensureExistingPlacedOrderMetrics(duplicate);
+        await syncOrderSubtotalForOrder(duplicate);
+      }
+      return 'duplicate';
     }
-    return 'duplicate';
-  }
+  });
+}
 
+async function processEventBody(event) {
   switch (String(event.code || '').toUpperCase()) {
     case 'KEEPALIVE':
       console.log('=== [WEBHOOK] keepalive do iFood recebido ===', { eventId: event.id });
@@ -187,17 +169,22 @@ async function processEvent(event) {
       break;
   }
 
-  const { error: insertError } = await supabaseAdmin
-    .from('webhook_events')
-    .insert({ id: event.id });
-  if (insertError && insertError.code !== '23505') throw insertError;
-  console.log('=== [WEBHOOK] evento processado e registrado ===', {
+  console.log('=== [WEBHOOK] evento processado ===', {
     eventId: event.id,
     code: event.code || null,
-    orderId: event.orderId || null,
-    duplicateRace: insertError?.code === '23505'
+    orderId: event.orderId || null
   });
   return 'processed';
+}
+
+async function ensureExistingPlacedOrderMetrics(event) {
+  const { data: order, error } = await supabaseAdmin.from('orders')
+    .select('id, latitude, longitude, route_latitude, route_longitude')
+    .eq('ifood_order_id', event.orderId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!order) throw new Error(`Pedido ${event.orderId} não encontrado para calcular métricas de rota`);
+  await cacheOrderRouteMetrics(order);
 }
 
 async function recordWebhookAttempt(event, outcome, errorMessage = null) {
@@ -302,7 +289,7 @@ async function handlePlaced(event) {
       orderId: event.orderId,
       localOrderId: existingOrder.id
     });
-    await cacheOrderRouteMetrics(existingOrder, event);
+    await cacheOrderRouteMetrics(existingOrder);
     await syncOrderSubtotalForOrder(event);
     return;
   }
@@ -371,7 +358,13 @@ async function handlePlaced(event) {
     .single();
 
   if (error) {
-    if (error.code === '23505') return;
+    if (error.code === '23505') {
+      console.warn('=== [WEBHOOK] inserção concorrente do pedido; mantendo evento para retry ===', {
+        eventId: event.id,
+        orderId: order.id
+      });
+      throw error;
+    }
     console.error('=== [WEBHOOK] FALHA AO INSERIR PEDIDO NO SUPABASE ===', {
       eventId: event.id,
       orderId: order.id,
@@ -382,8 +375,6 @@ async function handlePlaced(event) {
     });
     throw error;
   }
-
-  await cacheOrderRouteMetrics(insertedOrder, event);
 
   let savedSubtotal = insertedOrder.subtotal;
   if (savedSubtotal == null) {
@@ -470,6 +461,8 @@ async function handlePlaced(event) {
       }
     }
   }
+
+  await cacheOrderRouteMetrics(insertedOrder);
 }
 
 async function handleConcluded(event) {
