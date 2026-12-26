@@ -66,32 +66,34 @@ export default function DriverPage() {
   const [recalculatingDistances, setRecalculatingDistances] = useState(false);
   const [routeDistanceError, setRouteDistanceError] = useState('');
   const [storeRouteMetrics, setStoreRouteMetrics] = useState({});
+  const [availableRouteMetrics, setAvailableRouteMetrics] = useState({});
   const balanceRequest = useRef(0);
   const routeMetricsRequest = useRef(0);
+  const availableMetricsRequest = useRef(0);
   const ordersRequest = useRef(0);
   const availableOrdersRequest = useRef(0);
 
-  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
+  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure, setMetrics, requestRef) => {
     const ordersById = new Map((ordersToMeasure || []).filter(order => order?.id).map(order => [order.id, order]));
     const ids = [...ordersById.keys()];
+    const requestId = ++requestRef.current;
     if (ids.length === 0) {
-      setStoreRouteMetrics({});
+      setMetrics({});
       return;
     }
-    const requestId = ++routeMetricsRequest.current;
     try {
       const response = await call('/api/driver/request-withdrawal', {
         body: { action: 'get_store_metrics', orderIds: ids }
       });
-      if (requestId !== routeMetricsRequest.current) return;
-      setStoreRouteMetrics(Object.fromEntries(
+      if (requestId !== requestRef.current) return;
+      setMetrics(Object.fromEntries(
         (response.metrics || []).map(metric => [metric.orderId, {
           metric,
           coordinateKey: getRouteMetricsCoordinateKey(ordersById.get(metric.orderId))
         }])
       ));
     } catch (error) {
-      if (requestId === routeMetricsRequest.current) setStoreRouteMetrics({});
+      if (requestId === requestRef.current) setMetrics({});
       console.error('Não foi possível carregar as métricas de rota dos pedidos', error);
     }
   }, [call]);
@@ -113,7 +115,7 @@ export default function DriverPage() {
     }
     setOrdersError('');
     setOrders(data || []);
-    loadStoreRouteMetrics((data || []).filter(order => order.status === 'em_rota'));
+    loadStoreRouteMetrics(data || [], setStoreRouteMetrics, routeMetricsRequest);
     setLoading(false);
   }, [session, loadStoreRouteMetrics]);
 
@@ -136,7 +138,7 @@ export default function DriverPage() {
       ...(coordinatesById.get(order.id) || {})
     }));
     setAvailableOrders(loadedOrders);
-    loadStoreRouteMetrics(loadedOrders);
+    loadStoreRouteMetrics(loadedOrders, setAvailableRouteMetrics, availableMetricsRequest);
   }, [loadStoreRouteMetrics]);
 
   const loadFinishedOrders = useCallback(async () => {
@@ -238,6 +240,8 @@ export default function DriverPage() {
     return () => {
       ordersRequest.current++;
       availableOrdersRequest.current++;
+      routeMetricsRequest.current++;
+      availableMetricsRequest.current++;
       setRealtimeConnected(false);
       supabase.removeChannel(channel);
     };
@@ -248,10 +252,6 @@ export default function DriverPage() {
     if (tab === 'saque') loadWithdrawals();
   }, [tab, loadFinishedOrders, loadWithdrawals]);
 
-  const hasPendingDispatch = orders.some(order =>
-    order.status === 'pronto' && (order.ifood_dispatched_at || order.ifood_dispatching_at)
-  );
-
   useEffect(() => {
     if (tab !== 'disponiveis') return undefined;
     const intervalId = window.setInterval(loadAvailableOrders, 10000);
@@ -259,10 +259,10 @@ export default function DriverPage() {
   }, [tab, loadAvailableOrders]);
 
   useEffect(() => {
-    if (tab !== 'ativas' || (realtimeConnected && !hasPendingDispatch)) return undefined;
+    if (tab !== 'ativas') return undefined;
     const intervalId = window.setInterval(loadOrders, 10000);
     return () => window.clearInterval(intervalId);
-  }, [tab, loadOrders, realtimeConnected, hasPendingDispatch]);
+  }, [tab, loadOrders]);
 
   const tabs = [
     { id: 'disponiveis', label: `Disponíveis${availableOrders.length > 0 ? ` (${availableOrders.length})` : ''}` },
@@ -428,7 +428,7 @@ export default function DriverPage() {
                   <AvailableOrderCard
                     key={order.id}
                     order={order}
-                    metrics={getMatchingRouteMetrics(order, storeRouteMetrics[order.id])}
+                    metrics={getMatchingRouteMetrics(order, availableRouteMetrics[order.id])}
                     onAccepted={() => { loadOrders(); loadAvailableOrders(); }}
                   />
                 ))}

@@ -9,18 +9,33 @@
 // conseguir disparar isso manualmente e tentar limpar o hist?rico de dedupe.
 
 import { supabaseAdmin } from '../../lib/supabaseAdmin.js';
+import { handleStoreRouteMetricsReconciliation } from '../../lib/reconcileStoreRouteMetrics.js';
 
-export default async function handler(req, res) {
-  const cronSecret = process.env.CRON_SECRET;
+export const maxDuration = 60;
+
+export async function handleWebhookMaintenance(req, res, {
+  db = supabaseAdmin, cronSecret = process.env.CRON_SECRET,
+  apiKey = process.env.ORS_API_KEY, reconcile
+} = {}) {
   const auth = req.headers.authorization || '';
 
   if (!cronSecret || auth !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'N?o autorizado' });
   }
 
+  const task = req.headers['x-maintenance-task'];
+  if (task !== undefined) {
+    if (task !== 'reconcile-route-metrics') {
+      return res.status(400).json({ error: 'Tarefa de manutenção desconhecida' });
+    }
+    return handleStoreRouteMetricsReconciliation(req, res, {
+      db, secret: cronSecret, apiKey, reconcile
+    });
+  }
+
   const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
 
-  const { error, count } = await supabaseAdmin
+  const { error, count } = await db
     .from('webhook_events')
     .delete({ count: 'exact' })
     .lt('received_at', cutoff);
@@ -31,7 +46,7 @@ export default async function handler(req, res) {
   }
 
   const attemptsCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  const { error: attemptsError, count: attemptsRemoved } = await supabaseAdmin
+  const { error: attemptsError, count: attemptsRemoved } = await db
     .from('ifood_webhook_attempts')
     .delete({ count: 'exact' })
     .lt('received_at', attemptsCutoff);
@@ -53,4 +68,8 @@ export default async function handler(req, res) {
     attemptsRemoved: attemptsRemoved ?? 0,
     attemptsCutoff
   });
+}
+
+export default async function handler(req, res) {
+  return handleWebhookMaintenance(req, res);
 }
