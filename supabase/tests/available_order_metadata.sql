@@ -7,6 +7,7 @@ insert into auth.users(id) values
 insert into public.profiles(id, role, name) values
   ('d0000000-0000-0000-0000-000000000001', 'driver', 'Entregador teste'),
   ('d0000000-0000-0000-0000-000000000002', 'admin', 'Admin teste');
+update public.profiles set driver_approved = true where id = 'd0000000-0000-0000-0000-000000000001';
 update public.delivery_support_settings set is_open = true, driver_id = null where id = true;
 insert into public.orders(id, ifood_order_id, merchant_id, customer_name, payment_category,
                           latitude, longitude, delivery_date_time, subtotal)

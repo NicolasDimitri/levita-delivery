@@ -2,6 +2,14 @@
 -- Drivers can claim available orders atomically, including orders already
 -- dispatched to the iFood, and dispatch only their own ready orders.
 -- Run this migration once in the development project's SQL Editor.
+begin;
+do $$
+begin
+  if to_regprocedure('public.is_approved_driver()') is not null then
+    raise exception 'Migração antiga: não substitua as regras de migration_driver_access.sql.';
+  end if;
+end;
+$$;
 
 alter table public.orders
   add column if not exists ifood_dispatching_at timestamptz,
@@ -267,3 +275,4 @@ $$;
 
 revoke all on function public.begin_driver_order_dispatch(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.begin_driver_order_dispatch(uuid, uuid) to service_role;
+commit;

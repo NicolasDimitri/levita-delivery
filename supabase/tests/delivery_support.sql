@@ -10,6 +10,7 @@ insert into public.profiles(id, role, name) values
   ('f0000000-0000-0000-0000-000000000002', 'driver', 'Entregador teste apoio'),
   ('f0000000-0000-0000-0000-000000000003', 'driver', 'Outro entregador teste');
 
+update public.profiles set driver_approved = true where id in ('f0000000-0000-0000-0000-000000000002','f0000000-0000-0000-0000-000000000003');
 update public.delivery_support_settings set is_open = true, driver_id = null where id = true;
 insert into public.orders(id, ifood_order_id, merchant_id, customer_name, payment_category)
 select ('f1000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,

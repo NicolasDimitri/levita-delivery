@@ -1,6 +1,14 @@
 -- Allow admins to return an assigned order to the driver pool, including
 -- orders already dispatched to the iFood and waiting for delivery completion.
 -- Run once in the development/preview Supabase project.
+begin;
+do $$
+begin
+  if to_regprocedure('public.is_approved_driver()') is not null then
+    raise exception 'Migração antiga: não substitua as regras de migration_driver_access.sql.';
+  end if;
+end;
+$$;
 
 create or replace function public.accept_delivery_order(p_order_id uuid)
 returns uuid
@@ -202,3 +210,4 @@ $$;
 
 revoke all on function public.admin_reassign_delivery_order(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.admin_reassign_delivery_order(uuid, uuid) to service_role;
+commit;

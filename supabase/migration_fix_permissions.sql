@@ -1,8 +1,16 @@
 -- ============================================================
 -- MIGRAÇÃO CONSOLIDADA DE PERMISSÕES
 -- Corrije todos os grants e policies que faltavam.
--- Seguro rodar mais de uma vez (usa IF NOT EXISTS / OR REPLACE).
+-- Apenas para bancos anteriores a migration_driver_access.sql.
 -- ============================================================
+begin;
+do $$
+begin
+  if to_regprocedure('public.is_approved_driver()') is not null then
+    raise exception 'Migração antiga: não restaure permissões de escrita direta.';
+  end if;
+end;
+$$;
 
 -- Garante que a função is_admin existe antes de qualquer policy a usar
 create or replace function public.is_admin()
@@ -74,3 +82,4 @@ create policy "admin acesso total a withdrawals"
 create policy "driver ve seus proprios saques"
   on public.withdrawals for select
   using (driver_id = auth.uid());
+commit;

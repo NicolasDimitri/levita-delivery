@@ -9,6 +9,7 @@ insert into public.profiles(id, role, name) values
   ('a0000000-0000-0000-0000-000000000001', 'driver', 'Ana'),
   ('a0000000-0000-0000-0000-000000000002', 'driver', 'Bia'),
   ('a0000000-0000-0000-0000-000000000003', 'driver', 'Caio');
+update public.profiles set driver_approved = true where id between 'a0000000-0000-0000-0000-000000000001' and 'a0000000-0000-0000-0000-000000000003';
 update public.delivery_support_settings set is_open = true, driver_id = null where id = true;
 insert into public.orders(id, ifood_order_id, merchant_id, customer_name, payment_category)
 values ('a1000000-0000-0000-0000-000000000001', 'notification-test', 'test', 'Cliente privado', 'online');
