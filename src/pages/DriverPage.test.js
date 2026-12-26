@@ -58,25 +58,29 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
         in() { return this; },
         limit() { return this; },
         order() { return this; },
-        single() { return Promise.resolve({ data: { id: 'driver-1', name: 'Ana', role: 'driver' }, error: null }); },
+        single() { return Promise.resolve({ data: { id: 'driver-1', name: 'Ana', role: 'driver', driver_approved: true }, error: null }); },
         then(resolve, reject) {
-          if (table === 'orders') {
-            if (holdNext) {
-              holdNext = false;
-              return new Promise(done => { pendingOrderQuery = done; }).then(resolve, reject);
-            }
-            return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
-          }
+          assert.equal(table, 'profiles');
           return Promise.resolve({ data: [], error: null }).then(resolve, reject);
         }
       };
       return query;
     };
-    supabase.rpc = async name => ({
-      data: name === 'get_available_delivery_orders' || name === 'get_available_order_metadata'
-        ? availableRows : [],
-      error: null
-    });
+    let balance = 17.25;
+    supabase.rpc = async name => {
+      if (name === 'get_driver_orders') {
+        if (holdNext) {
+          holdNext = false;
+          return new Promise(done => { pendingOrderQuery = done; });
+        }
+        return { data: rows };
+      }
+      if (name === 'get_driver_balances') return { data: [{ driver_id: session.user.id, balance }] };
+      if (name === 'get_driver_deliveries') return { data: [
+        { order_id: 'order-3', display_id: '450', valor_entrega: 7.25, concluded_at: new Date().toISOString() }
+      ] };
+      return { data: availableRows };
+    };
     const listeners = [];
     let statusCallback;
     const channel = {
@@ -108,6 +112,14 @@ test('notificação remove entrega, ignora consultas antigas e reconcilia após 
       availableRows = [];
       const notification = listeners.find(item => item.filter.table === 'driver_order_notifications');
       assert.equal(notification.filter.filter, 'driver_id=eq.driver-1');
+      assert.match(output(), /17,25/);
+      balance = 0;
+      await act(async () => { notification.callback(); });
+      assert.doesNotMatch(output(), /17,25/);
+      await act(async () => tabButton('Finalizadas').props.onClick());
+      assert.match(output(), /450/);
+      assert.match(output(), /7,25/);
+      await act(async () => tabButton('Entregas').props.onClick());
 
       holdNext = true;
       await act(async () => { notification.callback(); });

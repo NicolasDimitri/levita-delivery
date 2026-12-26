@@ -4,7 +4,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { createServer } from 'vite';
 
-test('admin atualiza métricas persistidas após o carregamento inicial mesmo com Realtime conectado', async () => {
+test('admin atualiza métricas, aprova cadastro e reenvia pagamento sem trocar a chave', async () => {
   const previousUrl = process.env.VITE_SUPABASE_URL;
   const previousKey = process.env.VITE_SUPABASE_ANON_KEY;
   const previousWindow = globalThis.window;
@@ -30,10 +30,19 @@ test('admin atualiza métricas persistidas após o carregamento inicial mesmo co
       total_value: 10, payment_category: 'online', order_items: []
     };
     let metricsSaved = false;
+    let approved = false;
+    let balance = 25.75;
+    const paymentAttempts = [];
+    const storage = new Map();
     let routeReads = 0;
     const intervals = new Map();
     let nextInterval = 0;
     globalThis.window = {
+      localStorage: {
+        getItem(key) { return storage.get(key) ?? null; },
+        setItem(key, value) { storage.set(key, value); },
+        removeItem(key) { storage.delete(key); }
+      },
       setInterval(callback, delay) { intervals.set(++nextInterval, { callback, delay }); return nextInterval; },
       clearInterval(id) { intervals.delete(id); }
     };
@@ -62,13 +71,27 @@ test('admin atualiza métricas persistidas após o carregamento inicial mesmo co
         order() { return this; },
         single() { return Promise.resolve({ data: { id: 'admin-1', role: 'admin', name: 'Admin' }, error: null }); },
         then(resolve, reject) {
-          const data = table === 'orders' && !this.summary ? [order] : [];
+          const data = table === 'profiles' ? [{ id: 'new-driver', name: 'Ana', driver_approved: approved }]
+            : table === 'orders' && !this.summary ? [order] : [];
           return Promise.resolve({ data, error: null }).then(resolve, reject);
         }
       };
       return query;
     };
-    supabase.rpc = async () => ({ data: { is_open: true }, error: null });
+    supabase.rpc = async (name, args) => {
+      if (name === 'approve_driver') {
+        assert.deepEqual(args, { p_driver_id: 'new-driver' });
+        approved = true;
+      }
+      if (name === 'get_driver_balances') return { data: approved ? [{ driver_id: 'new-driver', balance }] : [] };
+      if (name === 'pay_driver') {
+        paymentAttempts.push(args);
+        balance = 0;
+        if (paymentAttempts.length === 1) return { error: { message: 'Sem conexão' } };
+        return { data: 'payment-id' };
+      }
+      return { data: { is_open: true }, error: null };
+    };
     let statusCallback;
     const channel = {
       on() { return this; },
@@ -96,6 +119,20 @@ test('admin atualiza métricas persistidas após o carregamento inicial mesmo co
       assert.match(output(), /4,3 km/);
       assert.match(output(), /15 min/);
       assert.ok(routeReads >= 2);
+      const button = text => renderer.root.findAllByType('button')
+        .find(item => item.children.some(child => typeof child === 'string' && child.startsWith(text)));
+      await act(async () => button('Entregadores').props.onClick());
+      assert.equal(button('Ajustar saldo'), undefined);
+      await act(async () => button('Aprovar cadastro').props.onClick());
+      assert.equal(button('Aprovar cadastro'), undefined);
+      await act(async () => button('Marcar R$ 25,75').props.onClick());
+      assert.match(output(), /Saldo zerado/);
+      await act(async () => button('Reenviar registro').props.onClick());
+      assert.equal(paymentAttempts.length, 2);
+      assert.ok(paymentAttempts[0].p_idempotency_key);
+      assert.deepEqual(paymentAttempts[1], paymentAttempts[0]);
+      assert.equal(storage.size, 0);
+      assert.equal(button('Reenviar registro'), undefined);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
       supabase.from = original.from;

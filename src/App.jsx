@@ -28,7 +28,21 @@ function PrivateRoute({ role, children }) {
 }
 
 export default function App() {
-  const { profile, session } = useAuth();
+  const { profile, session, loading, error, pending, retry, signOut } = useAuth();
+
+  if (loading) return <div className="grid min-h-screen place-items-center text-gray-500">Carregando...</div>;
+  if (pending || (!profile && (session || error))) {
+    return (
+      <main className="grid min-h-screen place-items-center px-4">
+        <div className="space-y-4 rounded-xl bg-white p-6 text-center shadow">
+          {pending && <h1 className="text-lg font-semibold">Aguardando aprovação do cadastro</h1>}
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          {!pending && <button type="button" onClick={retry} className="block w-full text-brand-600">Tentar novamente</button>}
+          {session && <button type="button" onClick={signOut} className="text-gray-600">Sair</button>}
+        </div>
+      </main>
+    );
+  }
 
   function HomeRedirect() {
     if (!session) return <Navigate to="/login" replace />;
@@ -38,7 +52,8 @@ export default function App() {
   return (
     <>
       <DevBanner />
-      <Routes>
+      {error && <p role="alert" className="bg-amber-50 p-2 text-center text-sm text-amber-900">{error}</p>}
+      <Routes key={session?.user.id}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/cadastro" element={<SignupPage />} />
 

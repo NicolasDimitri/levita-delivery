@@ -14,7 +14,7 @@ Guia passo a passo pra colocar o app no ar: Supabase, iFood e Vercel.
 ### 1.2 Rodar o schema
 1. No painel do projeto, vá em **SQL Editor** → **New query**
 2. Abra o arquivo `supabase/schema.sql` deste projeto, copie todo o conteúdo e cole no editor
-3. Clique em **Run** — isso cria todas as tabelas, políticas de RLS e habilita o Realtime
+3. Clique em **Run** para criar a estrutura inicial. O schema sozinho não inclui as regras atuais. Antes de liberar cadastro ou acesso, siga a ordem de migrações da seção 1.5.
 
 ### 1.3 Pegar as chaves de API
 Vá em **Project Settings → API**. Você vai precisar de 3 valores:
@@ -43,7 +43,17 @@ values ('COLE_O_UUID_AQUI', 'admin', 'Seu Nome');
 Pronto — esse e-mail/senha já loga como admin no app.
 
 ### 1.5 Entregadores
-Não precisa fazer nada aqui — eles se cadastram pela tela `/cadastro` do próprio app, que já cria o perfil deles como `driver` automaticamente.
+O cadastro em `/cadastro` cria o perfil pelo gatilho do Auth, mas não libera entregas. Após a confirmação do e-mail, quando exigida, o entregador vê **Aguardando aprovação do cadastro** e pode sair. Em **Entregadores**, confira a identidade e clique em **Aprovar cadastro**. A tela do entregador consulta novamente o perfil após a aprovação, ao recuperar a conexão e a cada 15 segundos enquanto aguarda. Falha temporária não equivale a logout. Uma conta sem perfil precisa de correção pelo administrador; não recrie o perfil pelo navegador.
+
+**Atualização de desenvolvimento e produção:** use o mesmo procedimento em projetos separados. Faça backup e confira primeiro numa base descartável; não rode `reset.sql`, seed ou schemas completos sobre bancos existentes. Pause cadastros e operações de pagamento na transição: clientes antigos não leem as novas projeções e as APIs antigas ainda não validam aprovação. Aplique apenas os pré-requisitos ausentes, em seguida as duas migrações incrementais abaixo e publique frontend e APIs compatíveis juntos antes de reabrir o acesso.
+
+1. Em `supabase/`, confira as tabelas e colunas de pedidos, `pix_key`, `subtotal`, benefícios, coordenadas de rota, `route_label`, `manual_navigation_address`, `migration_delivery_confirmation_progress.sql`, `migration_driver_route_earnings.sql` e `migration_driver_balance_adjustments.sql` (esta última **somente se a tabela ainda não existir**). Para uma base nova, aplique também `migration_driver_self_assignment.sql`, `migration_admin_unassign_driver.sql`, `migration_delivery_support.sql`, `migration_driver_order_notifications.sql`, `migration_available_order_directions.sql`, `migration_available_order_metadata.sql`, `migration_order_driver_acceptance_history.sql` e `migration_order_driver_assignment_history.sql`, nessa ordem.
+2. Aplique `migration_order_fulfillment.sql` da parte B **antes** da parte A. Ela cria `orders.fulfillment_type` e o gatilho `orders_guard_driver_assignment`. Somente `delivery` entra em aceite, apoio, atribuição, despacho e rotas. Se o apoio fixo ficar inválido, o pedido entra sem entregador.
+3. Aplique `migration_driver_access.sql`. Apenas a criação da coluna `profiles.driver_approved` mantém os perfis antigos aprovados. O padrão passa a ser `false`; reaplicar não aprova ninguém. O acesso direto às linhas completas de pedidos e lançamentos fica restrito ao administrador; os entregadores aprovados recebem projeções por RPC. Confira a publicação `supabase_realtime`: `profiles`, `orders`, `delivery_history`, `withdrawals`, `driver_balance_adjustments`, `driver_order_notifications` e `available_order_notifications`. Para o entregador, as duas últimas sinalizam mudanças sem enviar os pedidos nem os lançamentos brutos.
+4. Aplique `migration_driver_payments.sql`. Ela remove somente a função antiga `public.driver_available_balance(uuid)` sem `CASCADE`. Se houver dependência, investigue antes de prosseguir. Não há exclusão de tabelas ou reprocessamento de corridas. As duas migrações da parte A podem ser reaplicadas na mesma ordem. Não reaplique as antigas de cadastro, permissões, aceite, apoio, notificações, atribuição ou valor fixo: cópias antigas podem restaurar acesso indevido, parar as atualizações ou sobrescrever repasses.
+5. Em banco **descartável**, rode `supabase/tests/driver_access.sql` e `supabase/tests/driver_payments.sql` (dados fictícios e `rollback`), além dos testes de apoio, notificações, metadados e aceites. Confira em duas sessões a aprovação, a atribuição e a atualização dos saldos. Se precisar reverter a publicação, mantenha o acesso suspenso até restabelecer um conjunto compatível; não reverta as permissões com scripts legados.
+
+**Pagamento manual:** `get_driver_balances` soma todo o histórico no banco, incluindo créditos anteriores à classificação dos pedidos, mais ajustes assinados e menos pagamentos. Corridas sem valor aparecem como pendentes e não entram na soma. A aba **Finalizadas** e o **Histórico de corridas** do administrador mostram pedido, data e repasse paginados. O saldo pode ficar negativo. Após transferir o valor, use **Marcar como pago**: `pay_driver` bloqueia o perfil, compara o saldo positivo ao valor exibido e grava o ID da conta autenticada. Se o saldo mudou, confira o histórico. Em caso de resposta incerta, use **Reenviar registro** no mesmo navegador e conta: a chave é preservada, inclusive após recarregar. Não limpe o armazenamento, não registre em outro dispositivo nem repita a transferência. A aplicação não faz PIX nem recebe solicitações de saque.
 
 ---
 
@@ -189,7 +199,7 @@ Confirme qual URL recebe os eventos iFood em cada ambiente. Atualizar o frontend
 
 Novas entregas usam a rota mais curta de carro do openrouteservice, da loja (latitude -7.224483, longitude -35.868339) até as coordenadas do pedido: até 2,5 km, R$ 5; acima de 2,5 até 3,5 km, R$ 6; acima de 3,5 até 4,5 km, R$ 7; acima de 4,5 km, R$ 8. Usa-se a distância exata retornada, sem truncamento. O perfil é de carro, não moto. Entregas sem coordenadas ou cuja consulta falhe ficam sem crédito, sinalizadas como pendentes na carteira e na aba Entregadores; o administrador pode tentar novamente nessa aba. Para um pedido já concluído sem coordenadas válidas, é necessário corrigir os dados no banco antes de tentar novamente. O saldo mostrado não inclui repasses pendentes.
 
-**Ajustes de saldo:** execute `supabase/migration_driver_balance_adjustments.sql` no SQL Editor antes de publicar esta versão. Na aba Entregadores, o administrador pode somar ou subtrair valores informando o motivo; os ajustes aparecem também na carteira do entregador. Descontos podem deixar o saldo negativo, compensado por ganhos futuros. O saldo é a soma das entregas e dos ajustes, menos os pagamentos registrados. O endpoint legado de solicitação de saque não aceita saldos com ajustes ou repasses pendentes; o pagamento continua sendo registrado manualmente pelo administrador. Ajustes não alteram os valores das entregas nem são lançados automaticamente.
+**Ajustes de saldo:** siga a ordem da seção 1.5. Em Entregadores, o administrador pode somar ou subtrair valores informando o motivo. `adjust_driver_balance` grava a conta autenticada como autora sem alterar o valor das corridas. Confira o histórico antes de repetir um ajuste se a resposta for incerta.
 
 **Apoio e aceite de entregas:** antes de publicar, execute `supabase/migration_delivery_support.sql` depois de `supabase/migration_driver_self_assignment.sql` e `supabase/migration_admin_unassign_driver.sql` no banco de cada ambiente. Não execute essas migrações antigas novamente depois da nova, pois elas restauram o limite anterior. O apoio começa aberto: novos pedidos ficam disponíveis para os entregadores. Ao fechar, o administrador escolhe um entregador e os novos pedidos são atribuídos automaticamente a ele; pedidos anteriores não são alterados. Ao reabrir, novos pedidos voltam ao conjunto disponível. A mudança não altera o funcionamento da loja no iFood. Não há limite de pedidos ativos; o despacho continua sendo enviado em lotes de até três.
 
@@ -268,7 +278,7 @@ Para limpar os registros do banco de desenvolvimento, execute `supabase/migratio
 2. O evento `PLACED` deve chegar no seu webhook e o pedido deve aparecer na tela `/admin`
 3. Clique em **Aceitar pedido**
 4. Durante o preparo, clique em **Marcar como pronto**; isso informa `readyToPickup` ao iFood antes de atualizar o status local
-5. Selecione um entregador (cadastre um entregador de teste em `/cadastro` antes) e clique em **Despachar**; para entregas próprias, a API informa `deliveredBy: MERCHANT`
+5. Cadastre um entregador de teste em `/cadastro`, aprove em **Entregadores**, selecione-o e clique em **Despachar**; para entregas próprias, a API informa `deliveredBy: MERCHANT`
 6. Faça login como esse entregador em outra aba → o pedido deve aparecer em `/entregas`
 7. Clique em **Confirmar entrega** e informe o código de confirmação fornecido para aquele pedido pelo iFood
 

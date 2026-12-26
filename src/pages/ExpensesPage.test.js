@@ -39,7 +39,7 @@ test('visão geral mostra caixa e cartões reais sem tratar gastos como saldo', 
       eq() { return this; },
       order() { return this; },
       range() { return Promise.resolve({ data, count: data.length, error: null }); },
-      single() { return Promise.resolve({ data: { id: 'admin', name: 'Admin' }, error: null }); },
+      single() { return Promise.resolve({ data: { id: 'admin', name: 'Admin', role: 'admin' }, error: null }); },
     });
     supabase.auth.getSession = async () => ({ data: { session: { user: { id: 'admin' } } } });
     supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } });

@@ -74,7 +74,7 @@ export default function SignupPage() {
     <div className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-sm rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
         <h1 className="mb-1 text-xl font-semibold">Cadastro de entregador</h1>
-        <p className="mb-6 text-sm text-gray-500">Crie sua conta para receber as entregas atribuídas a você.</p>
+        <p className="mb-6 text-sm text-gray-500">Após o cadastro, aguarde a aprovação do administrador para receber entregas.</p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

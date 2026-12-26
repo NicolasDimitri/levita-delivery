@@ -1,5 +1,5 @@
 export function getCustomerPhone(order, now = Date.now()) {
-  const phone = order.subtotal?.customer?.phone;
+  const phone = order.customer_phone ?? order.subtotal?.customer?.phone;
   if (!phone || typeof phone.number !== 'string') return null;
 
   const rawNumber = phone.number.trim();

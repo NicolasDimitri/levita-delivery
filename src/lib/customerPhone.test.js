@@ -5,6 +5,12 @@ import { getCustomerPhone } from './customerPhone.js';
 const now = Date.parse('2026-11-24T12:00:00Z');
 const order = (phone, extra = {}) => ({ subtotal: { customer: { phone } }, ...extra });
 
+test('uses the restricted driver phone projection without a raw order', () => {
+  const customer_phone = { number: '08007053040', localizer: '0012', localizerExpiration: '2026-11-24T13:00:00Z' };
+  assert.equal(getCustomerPhone({ customer_phone }, now).href, 'tel:08007053040%3B0012');
+  assert.equal(getCustomerPhone({ customer_phone }, now + 3600000), null);
+});
+
 test('prepares the iFood phone with a wait and localizer, preserving leading zeros', () => {
   assert.deepEqual(getCustomerPhone(order({
     number: '0800 705 3040', localizer: '00123456', localizerExpiration: '2026-11-24T13:00:00Z'
