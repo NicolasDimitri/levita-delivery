@@ -14,6 +14,9 @@ export default function OrderAdjustments({ order, drivers = [], fee, onChanged }
   const [dispute, setDispute] = useState(undefined);
   const [form, setForm] = useState(null);
   const [reason, setReason] = useState('');
+  const [verificationReason, setVerificationReason] = useState('');
+  const [verificationAcknowledged, setVerificationAcknowledged] = useState(false);
+  const [verificationReview, setVerificationReview] = useState(null);
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
   const [driverId, setDriverId] = useState(order.driver_id || '');
@@ -36,6 +39,44 @@ export default function OrderAdjustments({ order, drivers = [], fee, onChanged }
 
   useEffect(() => { loadDispute(); }, [loadDispute]);
 
+  useEffect(() => {
+    let active = true;
+    setVerificationReview(null);
+    if (!order.delivery_credit_manual_required) return () => { active = false; };
+    supabase.from('delivery_verification_resolutions')
+      .select('reason, resolved_by, resolved_at')
+      .eq('order_id', order.id).order('resolved_at', { ascending: false }).limit(1).maybeSingle()
+      .then(({ data, error: reviewError }) => {
+        if (!active) return;
+        if (reviewError) setError('Não foi possível carregar a revisão da confirmação.');
+        else setVerificationReview(data);
+      });
+    return () => { active = false; };
+  }, [order.id, order.delivery_credit_manual_required]);
+
+  async function resolveVerification() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const { error: rpcError } = await supabase.rpc('resolve_uncertain_delivery_verification', {
+        p_order_id: order.id,
+        p_expected_token: order.delivery_verification_token,
+        p_reason: verificationReason.trim()
+      });
+      if (rpcError) throw rpcError;
+      setForm(null);
+      setVerificationReason('');
+      setVerificationAcknowledged(false);
+      setMessage('Revisão registrada. O repasse automático permanece bloqueado.');
+      onChanged?.();
+    } catch (reviewError) {
+      setError(reviewError.message || 'Não foi possível registrar a revisão.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(action, body) {
     setBusy(true);
     setError('');
@@ -55,13 +96,44 @@ export default function OrderAdjustments({ order, drivers = [], fee, onChanged }
     }
   }
 
-  if (!cancelled && !canCredit) return null;
+  if (!cancelled && !canCredit && !order.delivery_verification_token && !order.delivery_credit_manual_required) return null;
   const inputClass = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm';
 
   return (
     <div className="mt-3 space-y-2 rounded-xl border border-[#E6E3DC] p-3">
       <ErrorMsg message={error} />
       {message && <p role="status" className="text-xs text-green-700">{message}</p>}
+
+      {order.delivery_credit_manual_required && (
+        <div className="text-xs text-amber-800">
+          <p>Confirmação revisada: o repasse automático permanece bloqueado. Apure o caso antes de registrar qualquer repasse manual.</p>
+          {verificationReview && <p>Revisão em {new Date(verificationReview.resolved_at).toLocaleString('pt-BR')} por {verificationReview.resolved_by}: {verificationReview.reason}</p>}
+        </div>
+      )}
+      {order.delivery_verification_token && form !== 'verification' && (
+        <div className="space-y-2">
+          <p className="text-sm text-amber-800">Confirmação sem resultado conhecido; o repasse automático está bloqueado.</p>
+          <Button variant="secondary" size="sm" onClick={() => setForm('verification')}>Revisar confirmação incerta</Button>
+        </div>
+      )}
+      {form === 'verification' && (
+        <div className="space-y-2">
+          <p className="text-xs text-amber-800">A revisão não confirma entrega nem envia código ao iFood. Após a reserva, permite nova tentativa, mas o repasse automático deste pedido continuará bloqueado, inclusive se uma resposta antiga chegar depois.</p>
+          <p className="text-xs text-gray-600">Entregador da tentativa: {drivers.find(driver => driver.id === order.delivery_verification_driver_id)?.name || 'não disponível'}.</p>
+          <label className="block text-xs text-gray-600" htmlFor={`verification-reason-${order.id}`}>Descreva a apuração e suas evidências, sem incluir códigos (mínimo 5 caracteres)</label>
+          <textarea id={`verification-reason-${order.id}`} rows={2} maxLength={500} value={verificationReason}
+            onChange={event => setVerificationReason(event.target.value)} className={inputClass} />
+          <label className="flex items-start gap-2 text-xs text-gray-600">
+            <input type="checkbox" checked={verificationAcknowledged} onChange={event => setVerificationAcknowledged(event.target.checked)} />
+            Entendo que nenhum repasse será criado e que qualquer repasse deverá ser apurado e registrado manualmente.
+          </label>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || !verificationAcknowledged || verificationReason.trim().length < 5}
+              onClick={resolveVerification}>{busy ? 'Salvando...' : 'Registrar revisão'}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setForm(null)}>Cancelar</Button>
+          </div>
+        </div>
+      )}
 
       {cancelled && dispute && (
         <div className="text-sm">
