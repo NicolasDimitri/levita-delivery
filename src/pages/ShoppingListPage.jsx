@@ -6,27 +6,22 @@ import { Button, EmptyState, ErrorMsg } from '../lib/ui';
 import { fetchAllInventoryRows } from '../lib/inventory';
 
 const fieldClass = 'mt-1.5 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-3 text-base text-stone-900 placeholder:text-stone-500 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100';
-const panelClass = 'rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6';
 
 function ShoppingItem({ item, saving, onToggle }) {
   return (
     <li>
       <button type="button" aria-pressed={item.purchased} disabled={saving}
         onClick={() => onToggle(item)}
-        className={`flex w-full items-start gap-3 rounded-2xl border px-3 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-60 sm:px-4 ${
-          item.purchased ? 'border-stone-200 bg-stone-50 hover:bg-stone-100' : 'border-stone-200 bg-white hover:border-brand-500 hover:bg-brand-50'
+        className={`flex w-full items-start gap-3 px-4 py-3.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-60 ${
+          item.purchased ? 'bg-stone-50 hover:bg-stone-100' : 'bg-white hover:bg-brand-50'
         }`}>
         <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 ${
           item.purchased ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-stone-400 bg-white'
         }`}>{item.purchased ? '✓' : ''}</span>
         <span className={`min-w-0 flex-1 ${item.purchased ? 'text-stone-500' : 'text-stone-900'}`}>
           <span className={`block break-words font-semibold ${item.purchased ? 'line-through' : ''}`}>{item.name}</span>
-          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <span className={`max-w-full break-words rounded-md px-2 py-0.5 font-semibold ${
-              item.purchased ? 'bg-stone-200 line-through' : 'bg-brand-50 text-brand-700'
-            }`}>{item.quantity}</span>
-            <span aria-hidden="true" className="text-stone-500">·</span>
-            <span className={`min-w-0 max-w-full break-words text-stone-600 ${item.purchased ? 'line-through' : ''}`}>{item.place}</span>
+          <span className={`mt-0.5 block break-words text-sm text-stone-600 ${item.purchased ? 'line-through' : ''}`}>
+            {item.quantity} · {item.place}
           </span>
         </span>
       </button>
@@ -35,7 +30,7 @@ function ShoppingItem({ item, saving, onToggle }) {
 }
 
 export default function ShoppingListPage() {
-  const { profile, signOut } = useAuth();
+  const { signOut } = useAuth();
   const [items, setItems] = useState(null);
   const [name, setName] = useState('');
   const [quantity, setQuantity] = useState('');
@@ -43,6 +38,9 @@ export default function ShoppingListPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const dialogRef = useRef(null);
   const busy = useRef(false);
 
   const load = useCallback(async () => {
@@ -62,16 +60,28 @@ export default function ShoppingListPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    if (!formOpen) return;
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [formOpen]);
+
+  function closeForm() {
+    dialogRef.current.close();
+    setFormOpen(false);
+  }
+
   async function addItem(event) {
     event.preventDefault();
     if (busy.current) return;
     if (!name.trim() || !quantity.trim() || !place.trim()) {
-      setError('Informe o item, a quantidade e onde comprar.');
+      setFormError('Informe o item, a quantidade e onde comprar.');
       return;
     }
     busy.current = true;
     setSaving(true);
-    setError('');
+    setFormError('');
     try {
       const { data, error: insertError } = await supabase.from('shopping_list_items')
         .insert({ name: name.trim(), quantity: quantity.trim(), place: place.trim() })
@@ -81,9 +91,10 @@ export default function ShoppingListPage() {
       setName('');
       setQuantity('');
       setPlace('');
+      closeForm();
     } catch (insertError) {
       console.error('Não foi possível adicionar o item', insertError);
-      setError('Não foi possível confirmar a inclusão. Atualize a lista antes de tentar novamente.');
+      setFormError('Não foi possível confirmar a inclusão. Feche o formulário e atualize a lista antes de tentar novamente.');
     } finally {
       busy.current = false;
       setSaving(false);
@@ -114,41 +125,43 @@ export default function ShoppingListPage() {
   const purchased = items?.filter(item => item.purchased) ?? [];
 
   return (
-    <div className="min-h-screen bg-[#f6f5f2] pb-12">
+    <div className="min-h-screen bg-[#f6f5f2] pb-[calc(6rem+env(safe-area-inset-bottom))]">
       <header className="border-b border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link to="/admin" className="rounded-xl px-2 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-100">← Voltar para Pedidos</Link>
-          <div className="flex min-w-0 items-center gap-2 text-sm text-stone-600">
-            <span className="truncate">{profile.name}</span>
-            <Button variant="secondary" size="sm" onClick={signOut}>Sair</Button>
-          </div>
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link to="/admin" className="rounded-xl px-2 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-100">← Pedidos</Link>
+          <Button variant="secondary" size="sm" onClick={signOut}>Sair</Button>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl space-y-5 px-4 pt-5 sm:px-6 sm:pt-8">
-        <section className="flex flex-col gap-5 rounded-3xl bg-[#17181c] p-5 text-white sm:flex-row sm:items-end sm:justify-between sm:p-8">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-[#ffb5a9]">Abastecimento</p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Lista de compras</h1>
-            <p className="mt-2 text-sm text-stone-300">Veja o que falta comprar e acompanhe os itens já comprados.</p>
-          </div>
-          {items && (
-            <dl aria-live="polite" className="grid grid-cols-2 gap-2 sm:w-60 sm:shrink-0">
-              <div className="rounded-2xl bg-white/10 px-4 py-3">
-                <dt className="text-xs font-medium text-stone-300">Pendentes</dt>
-                <dd className="mt-1 text-2xl font-bold tabular-nums">{pending.length}</dd>
-              </div>
-              <div className="rounded-2xl bg-white/10 px-4 py-3">
-                <dt className="text-xs font-medium text-stone-300">Comprados</dt>
-                <dd className="mt-1 text-2xl font-bold tabular-nums">{purchased.length}</dd>
-              </div>
-            </dl>
-          )}
-        </section>
+      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-5 sm:px-6 sm:pt-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-stone-900">Lista de compras</h1>
+          <Button variant="secondary" size="sm" disabled={loading || saving} onClick={load}>Atualizar</Button>
+        </div>
         <ErrorMsg message={error} />
-        <div className="grid items-start gap-5 md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-          <section className={panelClass} aria-labelledby="add-shopping-item">
-            <h2 id="add-shopping-item" className="text-lg font-bold text-stone-900">Adicionar item</h2>
-            <form onSubmit={addItem} className="mt-4 space-y-4">
+        {loading ? <p role="status" className="text-sm text-stone-600">Carregando...</p> : items && (
+          items.length === 0 ? <EmptyState message="Nenhum item na lista de compras." /> : (
+            <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200" aria-label="Pendentes primeiro, depois comprados">
+              {[...pending, ...purchased].map(item => (
+                <ShoppingItem key={item.id} item={item} saving={saving} onToggle={toggleItem} />
+              ))}
+            </ul>
+          )
+        )}
+      </main>
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-3xl justify-end px-4 sm:px-6">
+        <Button type="button" aria-haspopup="dialog" className="pointer-events-auto min-h-12 gap-2 shadow-lg"
+          disabled={loading || (saving && !formOpen) || !items}
+          onClick={() => { setFormError(''); setFormOpen(true); }}>
+          <span aria-hidden="true" className="text-xl leading-none">+</span> Adicionar item
+        </Button>
+      </div>
+      {formOpen && (
+        <dialog ref={dialogRef} aria-labelledby="add-shopping-item"
+          onCancel={event => { event.preventDefault(); if (!busy.current) closeForm(); }}
+          className="fixed inset-x-0 bottom-0 top-auto m-0 mx-auto h-fit max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-stone-900 shadow-xl backdrop:bg-black/40 sm:inset-0 sm:m-auto sm:rounded-2xl sm:p-6">
+          <h2 id="add-shopping-item" className="text-lg font-bold">Adicionar item</h2>
+          <form onSubmit={addItem} className="mt-4 space-y-4">
+            <fieldset disabled={saving} className="min-w-0 space-y-4">
               <label className="block text-sm font-semibold text-stone-700">Item
                 <input required maxLength={200} className={fieldClass} value={name} onChange={event => setName(event.target.value)} placeholder="Ex.: Banana" />
               </label>
@@ -158,29 +171,15 @@ export default function ShoppingListPage() {
               <label className="block text-sm font-semibold text-stone-700">Onde comprar
                 <input required maxLength={200} className={fieldClass} value={place} onChange={event => setPlace(event.target.value)} placeholder="Ex.: Hortifruti ou fornecedor" />
               </label>
-              <Button className="w-full" variant="danger" type="submit" disabled={saving || loading || !items}>Adicionar à lista</Button>
-            </form>
-          </section>
-          <section className={panelClass} aria-labelledby="shopping-items">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 id="shopping-items" className="text-lg font-bold text-stone-900">Itens da lista</h2>
-                <p className="mt-1 text-sm text-stone-600">Toque em um item para marcar ou desmarcar a compra.</p>
-              </div>
-              <Button variant="secondary" size="sm" disabled={loading || saving} onClick={load}>Atualizar</Button>
+            </fieldset>
+            <ErrorMsg message={formError} />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" disabled={saving} onClick={closeForm}>Cancelar</Button>
+              <Button type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Adicionar à lista'}</Button>
             </div>
-            {loading ? <p role="status" className="mt-4 text-sm text-stone-600">Carregando...</p> : items && (
-              items.length === 0 ? <EmptyState message="Nenhum item na lista de compras." /> : (
-                <ul className="mt-5 space-y-2" aria-label="Pendentes primeiro, depois comprados">
-                  {[...pending, ...purchased].map(item => (
-                    <ShoppingItem key={item.id} item={item} saving={saving} onToggle={toggleItem} />
-                  ))}
-                </ul>
-              )
-            )}
-          </section>
-        </div>
-      </main>
+          </form>
+        </dialog>
+      )}
     </div>
   );
 }
