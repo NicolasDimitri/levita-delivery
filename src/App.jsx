@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import LoginPage from './pages/LoginPage';
@@ -5,9 +6,19 @@ import SignupPage from './pages/SignupPage';
 import AdminPage from './pages/AdminPage';
 import DriverPage from './pages/DriverPage';
 import ExpensesPage from './pages/ExpensesPage';
-import IfoodHomologationPage from './pages/IfoodHomologationPage';
 import InventoryPage from './pages/InventoryPage';
 import DevBanner from './components/DevBanner';
+import { IFOOD_HOMOLOGATION_ENABLED } from './lib/featureFlags';
+
+// Carregada só quando a flag do ambiente de testes está ativa; sem ela o chunk nem é gerado.
+const LazyIfoodHomologationPage = IFOOD_HOMOLOGATION_ENABLED
+  ? lazy(() => import('./pages/IfoodHomologationPage'))
+  : null;
+const IfoodHomologationPage = () => (
+  <Suspense fallback={<div className="flex h-screen items-center justify-center text-gray-500">Carregando...</div>}>
+    <LazyIfoodHomologationPage />
+  </Suspense>
+);
 
 function PrivateRoute({ role, children }) {
   const { session, profile, loading } = useAuth();
@@ -84,14 +95,16 @@ export default function App() {
           }
         />
 
-        <Route
-          path="/homologacao-ifood"
-          element={
-            <PrivateRoute role="admin">
-              <IfoodHomologationPage />
-            </PrivateRoute>
-          }
-        />
+        {IFOOD_HOMOLOGATION_ENABLED && (
+          <Route
+            path="/homologacao-ifood"
+            element={
+              <PrivateRoute role="admin">
+                <IfoodHomologationPage />
+              </PrivateRoute>
+            }
+          />
+        )}
 
         <Route
           path="/estoque"
