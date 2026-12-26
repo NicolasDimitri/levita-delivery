@@ -15,6 +15,7 @@ async function withModules(fn) {
     await fn({
       OrderCard: (await server.ssrLoadModule('/src/components/OrderCard.jsx')).default,
       OrderDetails: (await server.ssrLoadModule('/src/components/OrderDetails.jsx')).default,
+      OrderAdjustments: (await server.ssrLoadModule('/src/components/OrderAdjustments.jsx')).default,
       AvailableOrderCard: (await server.ssrLoadModule('/src/components/AvailableOrderCard.jsx')).default,
       DeliveryCard: (await server.ssrLoadModule('/src/components/DeliveryCard.jsx')).default,
       DirectionBadge: (await server.ssrLoadModule('/src/components/DirectionBadge.jsx')).default,
@@ -420,5 +421,58 @@ test('backfill manual fica oculto durante os primeiros 60 segundos e aparece par
     assert.match(render({
       ...order, created_at: new Date(Date.now() - 61_000).toISOString()
     }), /Calcular métricas ausentes/);
+  });
+});
+
+test('administrador revisa confirmação com justificativa e ciente do bloqueio de repasse', async () => {
+    await withModules(async ({ OrderAdjustments, OrderCard, supabase }) => {
+      const originalRpc = supabase.rpc;
+      const originalFrom = supabase.from;
+      const calls = [];
+      let changed = 0;
+      let stale = true;
+      let renderer;
+      const order = { ...base, status: 'em_rota', delivery_verification_token: 'token-1',
+        delivery_verification_driver_id: 'driver-1' };
+      try {
+        supabase.rpc = async (name, args) => {
+          calls.push({ name, args });
+          return { error: stale ? { message: 'A verificação mudou.' } : null };
+        };
+        supabase.from = () => ({
+          select() { return this; }, eq() { return this; }, order() { return this; }, limit() { return this; },
+          async maybeSingle() { return { data: { reason: 'Confirmado com a loja', resolved_by: 'admin', resolved_at: '2026-12-01T10:00:00Z' }, error: null }; }
+        });
+        assert.match(renderToStaticMarkup(React.createElement(OrderCard, { order })), /pendente de revisão/);
+        await act(async () => {
+          renderer = TestRenderer.create(React.createElement(OrderAdjustments, {
+            order, drivers: [{ id: 'driver-1', name: 'Ana' }], onChanged() { changed++; }
+          }));
+        });
+        const button = text => renderer.root.findAllByType('button').find(item => item.children.includes(text));
+        await act(async () => button('Revisar confirmação incerta').props.onClick());
+        assert.match(JSON.stringify(renderer.toJSON()), /não confirma entrega/);
+        assert.equal(button('Registrar revisão').props.disabled, true);
+        await act(async () => renderer.root.findByType('textarea').props.onChange({ target: { value: 'Confirmado com a loja' } }));
+        await act(async () => renderer.root.findByType('input').props.onChange({ target: { checked: true } }));
+        await act(async () => button('Registrar revisão').props.onClick());
+        assert.match(JSON.stringify(renderer.toJSON()), /A verificação mudou/);
+        assert.equal(changed, 0);
+        stale = false;
+        await act(async () => button('Registrar revisão').props.onClick());
+        assert.deepEqual(calls, Array(2).fill({ name: 'resolve_uncertain_delivery_verification', args: {
+          p_order_id: order.id, p_expected_token: 'token-1', p_reason: 'Confirmado com a loja'
+        } }));
+        assert.equal(changed, 1);
+        await act(async () => renderer.update(React.createElement(OrderAdjustments, {
+          order: { ...order, delivery_verification_token: null, delivery_credit_manual_required: true }, drivers: []
+        })));
+        assert.match(JSON.stringify(renderer.toJSON()), /repasse automático permanece bloqueado/);
+        assert.match(JSON.stringify(renderer.toJSON()), /Confirmado com a loja/);
+      } finally {
+        if (renderer) await act(async () => renderer.unmount());
+        supabase.rpc = originalRpc;
+        supabase.from = originalFrom;
+      }
   });
 });

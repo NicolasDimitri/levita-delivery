@@ -58,6 +58,9 @@ export default function OrderCard({ order, drivers = [], onChanged, onOpen, metr
       <p className="mt-1 truncate text-sm text-[#5F6368]">
         {fulfillment ? '' : `${order.neighborhood || 'Bairro não informado'} · `}{items} {items === 1 ? 'item' : 'itens'}
       </p>
+      {order.delivery_verification_token
+        ? <p className="mt-1 text-xs font-semibold text-amber-700">Verificação em andamento ou pendente de revisão</p>
+        : order.delivery_credit_manual_required && <p className="mt-1 text-xs font-semibold text-amber-700">Repasse exige revisão manual</p>}
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-base font-bold">R$ {fmtBRL(order.total_value)}</span>

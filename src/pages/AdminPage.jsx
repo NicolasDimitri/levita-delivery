@@ -133,9 +133,24 @@ export default function AdminPage() {
       setFinalOrdersError('Não foi possível atualizar os pedidos finalizados. Verifique a conexão e tente novamente.');
       return;
     }
-    setFinalOrdersError('');
-    setFinalOrders(data || []);
-    loadStoreRouteMetrics(data || [], setFinalStoreRouteMetrics, finalRouteMetricsRequest);
+    const pending = [];
+    let pendingError = null;
+    for (let offset = 0; ; offset += 500) {
+      const { data: page, error: pageError } = await supabase.from('orders').select(ORDER_SELECT)
+        .in('status', ['entregue', 'cancelado'])
+        .or('delivery_verification_token.not.is.null,delivery_credit_manual_required.eq.true')
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + 499);
+      if (pageError) { pendingError = pageError; break; }
+      pending.push(...(page || []));
+      if ((page || []).length < 500) break;
+    }
+    if (requestId !== finalOrdersRequest.current) return;
+    if (pendingError) console.error('Não foi possível carregar confirmações pendentes', pendingError);
+    setFinalOrdersError(pendingError ? 'Não foi possível carregar todos os pedidos que exigem revisão manual.' : '');
+    const orders = [...new Map([...(data || []), ...pending].map(order => [order.id, order])).values()]
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    setFinalOrders(orders);
+    loadStoreRouteMetrics(orders, setFinalStoreRouteMetrics, finalRouteMetricsRequest);
   }, [loadStoreRouteMetrics]);
 
   const loadTodaySummary = useCallback(async () => {
