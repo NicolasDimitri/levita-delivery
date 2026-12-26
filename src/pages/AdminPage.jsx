@@ -360,18 +360,20 @@ export default function AdminPage() {
 
   return (
     <div className="min-h-screen bg-[#f6f5f2] pb-24 lg:pb-10 lg:pl-56">
-      <aside className="fixed inset-y-0 left-0 hidden w-56 flex-col bg-[#17181c] p-4 text-white lg:flex">
-        <p className="mb-7 px-2 text-xl font-bold tracking-tight">Levita</p>
-        <nav className="space-y-2" aria-label="Navegação principal">
+      <aside className="contents lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-56 lg:flex-col lg:bg-[#17181c] lg:p-4 lg:text-white">
+        <p className="mb-7 hidden px-2 text-xl font-bold tracking-tight lg:block">Levita</p>
+        <nav className="hidden space-y-2 lg:block" aria-label="Navegação principal">
           <button type="button" onClick={() => setTab('ativos')} className={`w-full rounded-xl px-4 py-3 text-left text-sm font-semibold ${tab !== 'entregadores' ? 'bg-[#2a2d35]' : 'text-slate-300 hover:bg-white/10'}`}>Pedidos</button>
           <Link to="/estoque" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Estoque</Link>
           <Link to="/lista-de-compras" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Lista de compras</Link>
-          <div className="h-10" aria-hidden="true" />
           <Link to="/financeiro" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Financeiro</Link>
           <button type="button" onClick={() => setTab('entregadores')} className={`w-full rounded-xl px-4 py-3 text-left text-sm ${tab === 'entregadores' ? 'bg-[#2a2d35] text-white' : 'text-slate-300 hover:bg-white/10'}`}>Entregadores</button>
           <Link to="/homologacao-ifood" className="block rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10">Gestão da loja</Link>
         </nav>
-        <button type="button" onClick={signOut} className="mt-auto rounded-xl px-4 py-3 text-left text-sm text-slate-300 hover:bg-white/10">Sair</button>
+        <div className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-[40%] z-30 w-1/5 lg:static lg:mt-2 lg:w-full">
+          <IfoodChatWidget variant="navigation" />
+        </div>
+        <button type="button" onClick={signOut} className="mt-auto hidden rounded-xl px-4 py-3 text-left text-sm text-slate-300 hover:bg-white/10 lg:block">Sair</button>
       </aside>
       <div className="border-b border-[#e4e1dc] bg-white lg:border-0 lg:bg-transparent">
         <div className="mx-auto max-w-[1600px] px-4 pt-5 sm:px-6 lg:px-8">
@@ -582,9 +584,6 @@ export default function AdminPage() {
         <Link to="/financeiro" className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-[#68696e]"><NavigationIcon name="finance" />Financeiro</Link>
         <button type="button" aria-expanded={showMore} onClick={() => setShowMore(value => !value)} className="flex w-1/5 flex-col items-center gap-1 py-2 text-xs font-semibold text-[#68696e]"><NavigationIcon name="more" />Mais</button>
       </nav>
-      <div className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] left-[40%] z-30 w-1/5 lg:bottom-auto lg:left-4 lg:top-[11rem] lg:w-48">
-        <IfoodChatWidget variant="navigation" />
-      </div>
       <Sheet open={Boolean(adjustmentDriver)} onClose={() => { if (!adjustmentSaving) setAdjustmentDriver(null); }}
         title={`Ajustar saldo${adjustmentDriver ? ` — ${adjustmentDriver.name}` : ''}`}>
         <form onSubmit={saveAdjustment} className="space-y-4">
