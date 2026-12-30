@@ -7,17 +7,20 @@ import { fetchAllInventoryRows } from '../lib/inventory';
 
 const fieldClass = 'mt-1.5 w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-3 text-base text-stone-900 placeholder:text-stone-500 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100';
 
-function ShoppingItem({ item, saving, onToggle }) {
+function ShoppingItem({ item, saving, onToggle, selecting, selected, onSelect }) {
   return (
     <li>
-      <button type="button" aria-pressed={item.purchased} disabled={saving}
-        onClick={() => onToggle(item)}
+      <button type="button" aria-pressed={selecting ? selected : item.purchased} disabled={saving}
+        aria-label={selecting ? `Selecionar ${item.name} para exclusão` : undefined}
+        onClick={() => selecting ? onSelect(item.id) : onToggle(item)}
         className={`flex w-full items-start gap-3 px-4 py-3.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-60 ${
           item.purchased ? 'bg-stone-50 hover:bg-stone-100' : 'bg-white hover:bg-brand-50'
         }`}>
         <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 ${
-          item.purchased ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-stone-400 bg-white'
-        }`}>{item.purchased ? '✓' : ''}</span>
+          selecting
+            ? selected ? 'border-red-700 bg-red-700 text-white' : 'border-stone-400 bg-white'
+            : item.purchased ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-stone-400 bg-white'
+        }`}>{(selecting ? selected : item.purchased) ? '✓' : ''}</span>
         <span className={`min-w-0 flex-1 ${item.purchased ? 'text-stone-500' : 'text-stone-900'}`}>
           <span className={`block break-words font-semibold ${item.purchased ? 'line-through' : ''}`}>{item.name}</span>
           <span className={`mt-0.5 block break-words text-sm text-stone-600 ${item.purchased ? 'line-through' : ''}`}>
@@ -40,6 +43,8 @@ export default function ShoppingListPage() {
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [formOpen, setFormOpen] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [syncError, setSyncError] = useState('');
   const dialogRef = useRef(null);
@@ -157,8 +162,42 @@ export default function ShoppingListPage() {
     }
   }
 
+  function toggleSelection(id) {
+    setSelectedIds(current => current.includes(id) ? current.filter(selected => selected !== id) : [...current, id]);
+  }
+
+  function cancelSelection() {
+    setSelecting(false);
+    setSelectedIds([]);
+  }
+
+  async function deleteSelected() {
+    const ids = (items || []).filter(item => selectedIds.includes(item.id)).map(item => item.id);
+    if (busy.current || ids.length === 0) return;
+    busy.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      const { data, error: deleteError } = await supabase.from('shopping_list_items')
+        .delete().in('id', ids).select('id');
+      if (deleteError) throw deleteError;
+      cancelSelection();
+      await load();
+      if (data.length !== ids.length) {
+        setError('Alguns itens selecionados não foram encontrados ou não puderam ser excluídos. Confira a lista.');
+      }
+    } catch (deleteError) {
+      console.error('Não foi possível excluir os itens da lista de compras', deleteError);
+      setError('Não foi possível confirmar a exclusão. Confira a lista antes de tentar novamente.');
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
   const pending = items?.filter(item => !item.purchased) ?? [];
   const purchased = items?.filter(item => item.purchased) ?? [];
+  const selectedCount = items?.filter(item => selectedIds.includes(item.id)).length ?? 0;
 
   return (
     <div className="min-h-screen bg-[#f6f5f2] pb-[calc(6rem+env(safe-area-inset-bottom))]">
@@ -175,22 +214,44 @@ export default function ShoppingListPage() {
         <ErrorMsg message={error} />
         {error && <Button variant="secondary" size="sm" disabled={saving} onClick={load}>Tentar novamente</Button>}
         {syncError && <p role="status" className="text-sm text-stone-600">{syncError}</p>}
+        {selecting && <p role="status" className="text-sm text-stone-600">Selecione os itens que deseja excluir.</p>}
         {loading ? <p role="status" className="text-sm text-stone-600">Carregando...</p> : items && (
           items.length === 0 ? <EmptyState message="Nenhum item na lista de compras." /> : (
             <ul className="divide-y divide-stone-200 overflow-hidden rounded-2xl border border-stone-200" aria-label="Pendentes primeiro, depois comprados">
               {[...pending, ...purchased].map(item => (
-                <ShoppingItem key={item.id} item={item} saving={saving} onToggle={toggleItem} />
+                <ShoppingItem key={item.id} item={item} saving={saving} onToggle={toggleItem}
+                  selecting={selecting} selected={selectedIds.includes(item.id)} onSelect={toggleSelection} />
               ))}
             </ul>
           )
         )}
       </main>
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-3xl justify-end px-4 sm:px-6">
-        <Button type="button" aria-haspopup="dialog" className="pointer-events-auto min-h-12 gap-2 shadow-lg"
-          disabled={loading || !items}
-          onClick={() => { setFormError(''); setFormOpen(true); }}>
-          <span aria-hidden="true" className="text-xl leading-none">+</span> Adicionar item
-        </Button>
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-3xl justify-end gap-2 px-4 sm:px-6">
+        {selecting ? (
+          <>
+            <Button type="button" variant="secondary" className="pointer-events-auto min-h-12 bg-white shadow-lg"
+              disabled={saving} onClick={cancelSelection}>Cancelar</Button>
+            <Button type="button" variant="danger" className="pointer-events-auto min-h-12 shadow-lg"
+              disabled={saving || selectedCount === 0} onClick={deleteSelected}>
+              {saving ? 'Excluindo...' : `Excluir selecionados (${selectedCount})`}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button type="button" variant="secondary" aria-label="Selecionar itens para excluir"
+              className="pointer-events-auto min-h-12 min-w-12 bg-white shadow-lg"
+              disabled={loading || saving || !items?.length} onClick={() => { setError(''); setSelecting(true); }}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6" />
+              </svg>
+            </Button>
+            <Button type="button" aria-haspopup="dialog" className="pointer-events-auto min-h-12 gap-2 shadow-lg"
+              disabled={loading || !items}
+              onClick={() => { setFormError(''); setFormOpen(true); }}>
+              <span aria-hidden="true" className="text-xl leading-none">+</span> Adicionar item
+            </Button>
+          </>
+        )}
       </div>
       {formOpen && (
         <dialog ref={dialogRef} aria-labelledby="add-shopping-item"
