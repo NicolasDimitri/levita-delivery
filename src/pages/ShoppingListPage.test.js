@@ -28,6 +28,8 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
     let onStatus;
     let removed = false;
     let finishUpdate;
+    let deleteFailure = false;
+    let deleteRequests = 0;
     const channel = {
       on(event, filter, callback) {
         assert.equal(event, 'postgres_changes');
@@ -50,12 +52,26 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       assert.equal(table, 'shopping_list_items');
       let payload;
       let id;
+      let deleteIds;
       return {
-        select() { return this; },
+        select() {
+          if (deleteIds) {
+            deleteRequests += 1;
+            if (deleteFailure) return Promise.resolve({ data: null, error: new Error('Erro de exclusão') });
+            const deleted = rows.filter(row => deleteIds.includes(row.id)).map(row => ({ id: row.id }));
+            for (let index = rows.length - 1; index >= 0; index -= 1) {
+              if (deleteIds.includes(rows[index].id)) rows.splice(index, 1);
+            }
+            return Promise.resolve({ data: deleted, error: null });
+          }
+          return this;
+        },
         order() { return this; },
         range: async () => ({ data: rows.map(row => ({ ...row })), error: null }),
         insert(value) { payload = value; return this; },
         update(value) { payload = value; return this; },
+        delete() { return this; },
+        in(column, ids) { assert.equal(column, 'id'); deleteIds = ids; return this; },
         eq(_column, value) { id = value; return this; },
         async single() {
           if (id) {
@@ -140,6 +156,42 @@ test('lista permite cadastrar e marcar ou desmarcar uma compra', async () => {
       await act(async () => onStatus('SUBSCRIBED'));
       assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Arroz/);
       assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Atualizar/);
+      await act(async () => renderer.root.findByProps({ 'aria-label': 'Selecionar itens para excluir' }).props.onClick());
+      let banana = renderer.root.findByProps({ 'aria-label': 'Selecionar Banana para exclusão' });
+      await act(async () => banana.props.onClick());
+      assert.equal(rows[0].purchased, false);
+      assert.equal(banana.props['aria-pressed'], true);
+      await act(async () => renderer.root.findAllByType('button').find(button => button.children.includes('Cancelar')).props.onClick());
+      assert.equal(deleteRequests, 0);
+      assert.equal(rows.length, 2);
+      await act(async () => renderer.root.findByProps({ 'aria-label': 'Selecionar itens para excluir' }).props.onClick());
+      const deleteButton = () => renderer.root.findAllByType('button').find(button =>
+        typeof button.children[0] === 'string' && button.children[0].startsWith('Excluir selecionados'));
+      assert.equal(deleteButton().props.disabled, true);
+      banana = renderer.root.findByProps({ 'aria-label': 'Selecionar Banana para exclusão' });
+      await act(async () => banana.props.onClick());
+      await act(async () => renderer.root.findByProps({ 'aria-label': 'Selecionar Leite para exclusão' }).props.onClick());
+      assert.match(deleteButton().children[0], /\(2\)/);
+      await act(async () => renderer.root.findByProps({ 'aria-label': 'Selecionar Leite para exclusão' }).props.onClick());
+      assert.match(deleteButton().children[0], /\(1\)/);
+      deleteFailure = true;
+      const originalConsoleError = console.error;
+      try {
+        console.error = () => {};
+        await act(async () => deleteButton().props.onClick());
+      } finally {
+        console.error = originalConsoleError;
+      }
+      assert.match(JSON.stringify(renderer.toJSON()), /Não foi possível confirmar a exclusão/);
+      assert.equal(rows.length, 2);
+      deleteFailure = false;
+      await act(async () => deleteButton().props.onClick());
+      assert.deepEqual(rows.map(row => row.name), ['Leite']);
+      assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Banana/);
+      rows.pop();
+      await act(async () => onChange());
+      assert.match(JSON.stringify(renderer.toJSON()), /Nenhum item na lista/);
+      assert.equal(renderer.root.findByProps({ 'aria-label': 'Selecionar itens para excluir' }).props.disabled, true);
     } finally {
       if (renderer) await act(async () => renderer.unmount());
       assert.equal(removed, true);
