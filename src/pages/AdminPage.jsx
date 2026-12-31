@@ -46,6 +46,7 @@ export default function AdminPage() {
   const [summaryError, setSummaryError] = useState('');
   const [finalOrders, setFinalOrders] = useState([]);
   const [finalStoreRouteMetrics, setFinalStoreRouteMetrics] = useState({});
+  const [finalOrdersLoaded, setFinalOrdersLoaded] = useState(false);
   const [registrations, setRegistrations] = useState([]);
   const drivers = registrations.filter(driver => driver.driver_approved);
   const [approving, setApproving] = useState(null);
@@ -138,6 +139,8 @@ export default function AdminPage() {
       setFinalOrdersError('Não foi possível atualizar os pedidos finalizados. Verifique a conexão e tente novamente.');
       return;
     }
+    setFinalOrders(data || []);
+    setFinalOrdersLoaded(true);
     const pending = [];
     let pendingError = null;
     for (let offset = 0; ; offset += 500) {
@@ -462,8 +465,10 @@ export default function AdminPage() {
         {tab === 'finalizados' && (
           <>
           {finalOrdersError && <p role="alert" className="mb-3 text-sm text-red-600">{finalOrdersError}</p>}
-          {finalOrders.length === 0
-            ? <EmptyState message="Nenhum pedido finalizado ainda." />
+          {!finalOrdersLoaded && !finalOrdersError
+            ? <p className="text-sm text-gray-500">Carregando pedidos finalizados...</p>
+            : finalOrders.length === 0
+            ? !finalOrdersError && <EmptyState message="Nenhum pedido finalizado ainda." />
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {finalOrders.map(o => {
                   const metrics = getMatchingRouteMetrics(o, finalStoreRouteMetrics[o.id]);
