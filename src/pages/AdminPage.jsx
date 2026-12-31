@@ -56,6 +56,7 @@ export default function AdminPage() {
   const [todaySummary, setTodaySummary] = useState(null);
   const [summaryError, setSummaryError] = useState('');
   const [finalOrders, setFinalOrders] = useState([]);
+  const [finalOrdersLoaded, setFinalOrdersLoaded] = useState(false);
   const [registrations, setRegistrations] = useState([]);
   const drivers = registrations.filter(driver => driver.driver_approved);
   const [approving, setApproving] = useState(null);
@@ -86,7 +87,7 @@ export default function AdminPage() {
   const ordersRequest = useRef(0);
   const finalOrdersRequest = useRef(0);
 
-  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure) => {
+  const loadStoreRouteMetrics = useCallback(async (ordersToMeasure, { batchSize = 6 } = {}) => {
     const orders = (ordersToMeasure || []).filter(order => order?.id);
     if (!orders.length) return;
     const requestId = ++routeMetricsRequestId.current;
@@ -101,8 +102,8 @@ export default function AdminPage() {
       });
       return next;
     });
-    for (let start = 0; start < orders.length; start += 6) {
-      const batch = orders.slice(start, start + 6);
+    for (let start = 0; start < orders.length; start += batchSize) {
+      const batch = orders.slice(start, start + batchSize);
       try {
         const response = await call('/api/driver/request-withdrawal', {
           body: { action: 'get_store_metrics', orderIds: batch.map(order => order.id) }
@@ -172,6 +173,8 @@ export default function AdminPage() {
       setFinalOrdersError('Não foi possível atualizar os pedidos finalizados. Verifique a conexão e tente novamente.');
       return;
     }
+    setFinalOrders(data || []);
+    setFinalOrdersLoaded(true);
     const pending = [];
     let pendingError = null;
     for (let offset = 0; ; offset += 500) {
@@ -188,9 +191,8 @@ export default function AdminPage() {
     setFinalOrdersError(pendingError ? 'Não foi possível carregar todos os pedidos que exigem revisão manual.' : '');
     const orders = [...new Map([...(data || []), ...pending].map(order => [order.id, order])).values()]
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-    await loadStoreRouteMetrics(orders);
-    if (requestId !== finalOrdersRequest.current) return;
     setFinalOrders(orders);
+    void loadStoreRouteMetrics(orders, { batchSize: 50 });
   }, [loadStoreRouteMetrics]);
 
   const loadTodaySummary = useCallback(async () => {
@@ -541,8 +543,10 @@ export default function AdminPage() {
         {tab === 'finalizados' && (
           <>
           {finalOrdersError && <p role="alert" className="mb-3 text-sm text-red-600">{finalOrdersError}</p>}
-          {finalOrders.length === 0
-            ? <EmptyState message="Nenhum pedido finalizado ainda." />
+          {!finalOrdersLoaded && !finalOrdersError
+            ? <p className="text-sm text-gray-500">Carregando pedidos finalizados...</p>
+            : finalOrders.length === 0
+            ? !finalOrdersError && <EmptyState message="Nenhum pedido finalizado ainda." />
             : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {finalOrders.map(o => {
                   const entry = storeRouteMetrics[o.id];
